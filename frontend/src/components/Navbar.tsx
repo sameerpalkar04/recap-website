@@ -1,92 +1,68 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
-import ShowAutocomplete from './ShowAutocomplete';
-import type { TVShow } from '../api/tmdb';
-import '../styles.css';
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Library, LogOut, Settings } from 'lucide-react';
+import { useAuth } from '../auth';
+
+export function Logo() {
+  return (
+    <span className="logo">
+      <span className="logo-mark" aria-hidden="true">A</span>
+      <span className="logo-word">Afterword</span>
+    </span>
+  );
+}
 
 export default function Navbar() {
-  const [query, setQuery] = useState('');
-  const [isScrolled, setIsScrolled] = useState(false);
-  const [showSearch, setShowSearch] = useState(false);
-  const [userName, setUserName] = useState<string | null>(null);
   const navigate = useNavigate();
+  const { user, signOut } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((response) => response.json())
-      .then(({ user }) => setUserName(user?.name ?? null))
-      .catch(() => setUserName(null));
-  }, []);
-
-  async function signOut() {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => undefined);
-    setUserName(null);
-    navigate('/');
-  }
-
-  useEffect(() => {
-    const handleScroll = () => setIsScrolled(window.scrollY > 50);
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  function showSearchResults(searchQuery: string) {
-    setShowSearch(false);
-    navigate(`/shows?q=${encodeURIComponent(searchQuery)}`);
-  }
-
-  function openShow(show: TVShow) {
-    setQuery('');
-    setShowSearch(false);
-    navigate(`/show/${encodeURIComponent(show.name)}`);
-  }
+    if (!menuOpen) return;
+    const close = (event: MouseEvent) => { if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', onKey); };
+  }, [menuOpen]);
 
   return (
-    <nav className={`navbar ${isScrolled ? 'scrolled' : ''}`}>
-      <div className="navbar-container">
-  <div className="navbar-left">
-    <h1 className="navbar-brand" onClick={() => navigate('/')}>Afterword</h1>
-    <ul className="navbar-menu">
-      <li onClick={() => navigate('/')}>Home</li>
-      <li onClick={() => navigate('/shows')}>TV Shows</li>
-      <li onClick={() => navigate('/recaps')}>My Recaps</li>
-    </ul>
-  </div>
+    <header className="navbar">
+      <div className="container navbar-inner">
+        <Link to="/" className="navbar-brand" aria-label="Afterword home"><Logo /></Link>
 
-  <div className="navbar-right">
-      <div className={`search-container ${showSearch ? 'active' : ''}`}>
-        <button
-          type="button"
-          className="search-toggle"
-          aria-label={showSearch ? 'Close show search' : 'Open show search'}
-          onClick={() => {
-            setShowSearch((visible) => !visible);
-            if (showSearch) setQuery('');
-          }}
-        >
-          <Search className="search-icon" />
-        </button>
-        <ShowAutocomplete
-          query={query}
-          onQueryChange={setQuery}
-          onSelect={openShow}
-          onSearch={showSearchResults}
-          placeholder="Search shows"
-          ariaLabel="Search TV shows"
-          className={`navbar-autocomplete ${showSearch ? 'active' : ''}`}
-          inputClassName="search-input"
-        />
+        <nav className="navbar-links" aria-label="Main">
+          <NavLink to="/" end>Home</NavLink>
+          <NavLink to="/shows">Browse</NavLink>
+          <NavLink to="/recaps">My recaps</NavLink>
+        </nav>
+
+        <div className="navbar-actions">
+          {user ? (
+            <div className="account" ref={menuRef}>
+              <button type="button" className="avatar-button" aria-haspopup="menu" aria-expanded={menuOpen} aria-label="Account menu" onClick={() => setMenuOpen((open) => !open)}>
+                {user.picture
+                  ? <img src={user.picture} alt="" referrerPolicy="no-referrer" />
+                  : <span>{user.name.trim().charAt(0).toUpperCase()}</span>}
+              </button>
+              {menuOpen && (
+                <div className="menu" role="menu">
+                  <div className="menu-header">
+                    <strong>{user.name}</strong>
+                    <span>{user.email}</span>
+                  </div>
+                  <Link role="menuitem" to="/recaps" onClick={() => setMenuOpen(false)}><Library size={16} /> My recaps</Link>
+                  <Link role="menuitem" to="/settings" onClick={() => setMenuOpen(false)}><Settings size={16} /> Settings</Link>
+                  <button role="menuitem" type="button" onClick={async () => { setMenuOpen(false); navigate('/'); await signOut(); }}><LogOut size={16} /> Sign out</button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Link to="/login" className="button button-primary button-sm">Sign in</Link>
+          )}
+        </div>
       </div>
-    {userName ? (
-      <button type="button" className="nav-account" onClick={signOut} title={`Sign out ${userName}`} aria-label={`Sign out ${userName}`}>
-        <span className="profile-avatar">{userName.trim().charAt(0).toUpperCase()}</span><span className="nav-account-label">Sign out</span>
-      </button>
-    ) : <Link className="nav-signin" to="/login">Sign in</Link>}
-  </div>
-</div>
-
-    </nav>
+    </header>
   );
 }

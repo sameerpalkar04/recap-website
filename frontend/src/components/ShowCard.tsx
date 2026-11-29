@@ -1,32 +1,23 @@
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { Star } from 'lucide-react';
 import type { TVShow } from '../api/tmdb';
-import { getPosterUrl } from '../api/tmdb';
-import '../styles.css';
+import { getPosterUrl, showPath, yearOf } from '../api/tmdb';
+import { Poster } from './ui';
 
-interface ShowCardProps {
-  show: TVShow;
-  size?: 'small' | 'normal' | 'large';
-}
-
-export default function ShowCard({ show, size = 'normal' }: ShowCardProps) {
-  const navigate = useNavigate();
-  const [isHovered, setIsHovered] = useState(false);
-  const posterUrl = getPosterUrl(show.poster_path);
-
+export default function ShowCard({ show }: { show: TVShow }) {
+  const year = yearOf(show.first_air_date);
+  const rating = show.vote_average ? show.vote_average.toFixed(1) : '';
   return (
-    <div
-      className={`show-card ${size} ${isHovered ? 'hovered' : ''}`}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      onClick={() => navigate(`/show/${encodeURIComponent(show.name)}`)}
-    >
-      <img src={posterUrl} alt={show.name} />
-      <div className="show-card-overlay">
-        <div className="show-card-content">
-          <div className="show-card-title">{show.name}</div>
-        </div>
+    <Link className="show-card" to={showPath(show)}>
+      <Poster src={getPosterUrl(show.poster_path)} alt={show.name} />
+      <div className="show-card-body">
+        <span className="show-card-title">{show.name}</span>
+        <span className="show-card-meta">
+          {year}
+          {year && rating && <span className="dot" aria-hidden="true">·</span>}
+          {rating && <><Star size={12} aria-hidden="true" /> {rating}</>}
+        </span>
       </div>
-    </div>
+    </Link>
   );
 }

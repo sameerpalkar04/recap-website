@@ -1,34 +1,51 @@
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { CheckCircle2, XCircle } from 'lucide-react';
+import { useAuth } from '../auth';
+import { Logo } from './Navbar';
+import { Spinner } from './ui';
 
 export default function AuthCallbackPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const [message, setMessage] = useState('Checking your sign in…');
+  const { refresh, user, status } = useAuth();
+  const [checked, setChecked] = useState(false);
   const success = params.get('status') === 'success';
+  const next = params.get('next');
+  const destination = next?.startsWith('/') && !next.startsWith('//') ? next : '/recaps';
 
   useEffect(() => {
-    if (!success) { setMessage('Sign in could not be completed. Please try again.'); return; }
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then((response) => response.json())
-      .then(({ user }) => {
-        if (!user) { setMessage('Your sign in could not be verified. Please try again.'); return; }
-        setMessage(`You’re signed in as ${user.name}.`);
-        const next = params.get('next');
-        if (next?.startsWith('/') && !next.startsWith('//')) window.setTimeout(() => navigate(next, { replace: true }), 700);
-      })
-      .catch(() => setMessage('Your sign in could not be verified. Please try again.'));
-  }, [success, navigate, params]);
+    if (!success) { setChecked(true); return; }
+    void refresh().finally(() => setChecked(true));
+  }, [success, refresh]);
+
+  useEffect(() => {
+    if (checked && user) {
+      const timer = window.setTimeout(() => navigate(destination, { replace: true }), 900);
+      return () => window.clearTimeout(timer);
+    }
+  }, [checked, user, navigate, destination]);
+
+  const verifying = !checked || status === 'checking';
+  const signedIn = checked && Boolean(user);
 
   return (
-    <section className="auth-page">
-      <div className="auth-card auth-result">
-        <p className="auth-kicker">Afterword</p>
-        <h1>{success ? 'You’re all set' : 'Sign in needed'}</h1>
-        {success && <span className="async-line-loader auth-callback-line" aria-hidden="true"><i /></span>}
-        <p className="auth-description" role="status">{message}</p>
-        <Link className="editorial-button" to="/">Continue to Afterword</Link>
+    <div className="callback-page">
+      <div className="callback-card">
+        <Logo />
+        {verifying ? (
+          <><Spinner size={28} /><h1>Signing you in…</h1></>
+        ) : signedIn ? (
+          <><CheckCircle2 size={36} className="text-success" /><h1>You’re signed in</h1><p className="muted">Welcome, {user!.name.split(' ')[0]}. Taking you to your recaps…</p></>
+        ) : (
+          <>
+            <XCircle size={36} className="text-danger" />
+            <h1>Sign-in didn’t finish</h1>
+            <p className="muted">Something went wrong while verifying your account. Please try again.</p>
+            <Link className="button button-primary" to="/login">Try again</Link>
+          </>
+        )}
       </div>
-    </section>
+    </div>
   );
 }

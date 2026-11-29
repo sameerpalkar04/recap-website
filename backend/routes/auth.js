@@ -1,6 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
-import { upsertGoogleUser } from '../database/postgres.js';
+import { cacheDelete, consumeGenerationAllowance, remember } from '../cache/recapCache.js';
+import {
+  createPasswordUser, deleteUser, findUserByEmail, findUserById, getSessionVersion, isDatabaseReady,
+  publicUser, setUserPassword, upsertGoogleUser,
+} from '../database/postgres.js';
+import { hashPassword, PASSWORD_MAX, PASSWORD_MIN, verifyAgainstDummy, verifyPassword } from '../utils/passwords.js';
 
 const router = Router();
 const STATE_COOKIE = 'afterword_oauth_state';
@@ -12,6 +17,15 @@ const GOOGLE_PROFILE_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
 
 function configReady() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.AUTH_SESSION_SECRET && process.env.GOOGLE_REDIRECT_URI && process.env.DATABASE_URL);
+}
+
+/** Email and password sign-in only needs a strong session secret and the database. */
+function emailAuthReady() {
+  return Boolean(process.env.DATABASE_URL) && sessionSecretStrong();
+}
+
+function sessionSecretStrong() {
+  return (process.env.AUTH_SESSION_SECRET || '').length >= 32;
 }
 
 function secret() {
@@ -57,8 +71,145 @@ function authError(res, message) {
   return res.redirect(`${frontendUrl()}/login?error=${encodeURIComponent(message)}`);
 }
 
+function setSession(res, user) {
+  const session = encodeSigned({
+    sub: user.id,
+    email: user.email,
+    name: user.name,
+    picture: user.picture || '',
+    sv: user.sessionVersion ?? 1,
+    exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
+  });
+  res.append('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(session)}; ${cookieOptions(SESSION_SECONDS)}`);
+}
+
+function clearSession(res) {
+  res.append('Set-Cookie', `${SESSION_COOKIE}=; ${cookieOptions(0)}`);
+}
+
+function decodeSession(req) {
+  const payload = decodeSigned(cookies(req)[SESSION_COOKIE]);
+  if (!payload || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+  return payload;
+}
+
+const sessionVersionKey = (id) => `auth:sv:${id}`;
+
+/**
+ * Checks each signed session against the account's current session version,
+ * so changing a password, linking Google or deleting the account signs out
+ * other sessions. Versions are cached briefly in the shared cache.
+ */
+export async function sessionMiddleware(req, res, next) {
+  const payload = decodeSession(req);
+  req.sessionChecked = true;
+  req.sessionUser = null;
+  if (!payload) return next();
+  const user = { id: payload.sub, email: payload.email, name: payload.name, picture: payload.picture };
+  if (!isDatabaseReady()) { req.sessionUser = user; return next(); } // degrade: trust the signature
+  try {
+    const current = await remember(sessionVersionKey(payload.sub), 60, () => getSessionVersion(payload.sub));
+    if (current && current === (payload.sv ?? 1)) req.sessionUser = user;
+    else clearSession(res);
+  } catch {
+    req.sessionUser = user;
+  }
+  return next();
+}
+
+function badRequest(res, message) {
+  return res.status(400).json({ error: message });
+}
+
+function cleanEmail(value) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
+}
+
+function validPassword(value) {
+  return typeof value === 'string' && value.length >= PASSWORD_MIN && value.length <= PASSWORD_MAX;
+}
+
+async function limit(res, key, max, windowSeconds, message) {
+  const allowance = await consumeGenerationAllowance(key, max, windowSeconds);
+  if (allowance.allowed) return true;
+  res.setHeader('retry-after', String(allowance.retryAfter));
+  res.status(429).json({ error: message });
+  return false;
+}
+
+function authMethods(row) {
+  return { password: Boolean(row?.password_hash), google: Boolean(row?.google_sub) };
+}
+
+router.post('/signup', async (req, res, next) => {
+  try {
+    if (!emailAuthReady() || !isDatabaseReady()) return res.status(503).json({ error: 'Accounts are unavailable right now.' });
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 80) : '';
+    const email = cleanEmail(req.body?.email);
+    const password = req.body?.password;
+    if (!email) return badRequest(res, 'Invalid email');
+    if (!validPassword(password)) return badRequest(res, `Password must be ${PASSWORD_MIN}–${PASSWORD_MAX} characters`);
+    if (!(await limit(res, `signup:ip:${req.ip}`, 5, 3600, 'Too many sign-ups. Try again later.'))) return;
+
+    const user = await createPasswordUser({ name: name || email.split('@')[0], email, passwordHash: await hashPassword(password) });
+    if (!user) return res.status(409).json({ error: 'Email already registered. Sign in instead.' });
+    setSession(res, user);
+    return res.status(201).json({ user: { id: user.id, email: user.email, name: user.name, picture: user.picture } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/login', async (req, res, next) => {
+  try {
+    if (!emailAuthReady() || !isDatabaseReady()) return res.status(503).json({ error: 'Accounts are unavailable right now.' });
+    const email = cleanEmail(req.body?.email);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!email || !password) return badRequest(res, 'Enter your email and password');
+    if (!(await limit(res, `login:ip:${req.ip}`, 20, 600, 'Too many attempts. Try again in a few minutes.'))) return;
+    if (!(await limit(res, `login:email:${email}`, 8, 600, 'Too many attempts. Try again in a few minutes.'))) return;
+
+    const row = await findUserByEmail(email);
+    const ok = row?.password_hash ? await verifyPassword(password, row.password_hash) : await verifyAgainstDummy(password);
+    if (!ok) {
+      // Same message whether the email exists or not, and whether it is a Google-only account.
+      return res.status(401).json({ error: 'Incorrect email or password' });
+    }
+    const user = publicUser(row);
+    setSession(res, user);
+    return res.json({ user: { id: user.id, email: user.email, name: user.name, picture: user.picture } });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post('/password', async (req, res, next) => {
+  try {
+    const session = getSessionUser(req);
+    if (!session) return res.status(401).json({ error: 'Sign in first' });
+    const row = await findUserById(session.id);
+    if (!row) return res.status(401).json({ error: 'Sign in first' });
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (!validPassword(newPassword)) return badRequest(res, `Password must be ${PASSWORD_MIN}–${PASSWORD_MAX} characters`);
+    if (!(await limit(res, `password:user:${row.id}`, 8, 600, 'Too many attempts. Try again in a few minutes.'))) return;
+    // Accounts that only use Google can set a first password without a current one.
+    if (row.password_hash && !(typeof currentPassword === 'string' && await verifyPassword(currentPassword, row.password_hash))) {
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    }
+    const sessionVersion = await setUserPassword(row.id, await hashPassword(newPassword));
+    await cacheDelete(sessionVersionKey(row.id));
+    setSession(res, { ...publicUser(row), sessionVersion }); // keep this device signed in
+    return res.json({ ok: true });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.get('/google', (req, res) => {
   if (!configReady()) return authError(res, 'Google sign in or account storage is not configured. Set the required environment values and try again.');
+  if (!sessionSecretStrong()) return authError(res, 'AUTH_SESSION_SECRET must be at least 32 characters.');
+  if (!isDatabaseReady()) return authError(res, 'Account storage is starting up. Please try again in a moment.');
 
   const flow = req.query.flow === 'signup' ? 'signup' : 'login';
   const requestedNext = typeof req.query.next === 'string' ? req.query.next : '';
@@ -117,14 +268,8 @@ router.get('/google/callback', async (req, res) => {
     }
 
     const account = await upsertGoogleUser(profile);
-    const session = encodeSigned({
-      sub: account.id,
-      email: account.email,
-      name: account.name,
-      picture: account.picture || '',
-      exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS,
-    });
-    res.append('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(session)}; ${cookieOptions(SESSION_SECONDS)}`);
+    await cacheDelete(sessionVersionKey(account.id));
+    setSession(res, account);
     const nextPath = typeof stateData.next === 'string' && stateData.next.startsWith('/') && !stateData.next.startsWith('//') ? stateData.next : '';
     const callback = `${frontendUrl()}/auth/callback?status=success&flow=${stateData.flow}${nextPath ? `&next=${encodeURIComponent(nextPath)}` : ''}`;
     return res.redirect(callback);
@@ -135,17 +280,48 @@ router.get('/google/callback', async (req, res) => {
 });
 
 export function getSessionUser(req) {
-  const payload = decodeSigned(cookies(req)[SESSION_COOKIE]);
-  if (!payload || payload.exp <= Math.floor(Date.now() / 1000)) return null;
-  return { id: payload.sub, email: payload.email, name: payload.name, picture: payload.picture };
+  if (req.sessionChecked) return req.sessionUser;
+  const payload = decodeSession(req);
+  return payload ? { id: payload.sub, email: payload.email, name: payload.name, picture: payload.picture } : null;
 }
 
-router.get('/me', (req, res) => {
-  return res.json({ user: getSessionUser(req) });
+router.get('/me', async (req, res) => {
+  res.setHeader('cache-control', 'no-store');
+  const user = getSessionUser(req);
+  if (!user) return res.json({ user: null });
+  let methods = null;
+  if (isDatabaseReady()) methods = authMethods(await findUserById(user.id).catch(() => null));
+  return res.json({ user: { ...user, methods } });
+});
+
+/** Lets the sign-in page explain a missing setup instead of failing at Google. */
+router.get('/config', (_req, res) => {
+  const missing = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI', 'AUTH_SESSION_SECRET', 'DATABASE_URL']
+    .filter((name) => !process.env[name]);
+  return res.json({
+    google: missing.length === 0,
+    email: emailAuthReady(),
+    database: isDatabaseReady(),
+    // Variable names only, never values, and only outside production.
+    missing: process.env.NODE_ENV === 'production' ? [] : missing,
+  });
+});
+
+router.delete('/account', async (req, res, next) => {
+  const user = getSessionUser(req);
+  if (!user) return res.status(401).json({ error: 'You are not signed in.' });
+  try {
+    await deleteUser(user.id);
+    await cacheDelete(sessionVersionKey(user.id));
+    clearSession(res);
+    return res.json({ deleted: true });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 router.post('/logout', (_req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; ${cookieOptions(0)}`);
+  clearSession(res);
   return res.json({ success: true });
 });
 
