@@ -1,170 +1,216 @@
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { useParams } from 'react-router-dom';
-import ShowSelector from './ShowSelector';
-import { fetchShowByName, getPosterUrl } from '../api/tmdb';
-import type { TVShow } from '../api/tmdb';
-import SeasonRecap from './SeasonRecap';
-import '../styles.css';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Check } from 'lucide-react';
+import type { ShowDetails } from '../api/tmdb';
+import { fetchShowByName, fetchShowDetails, getPosterUrl, yearOf } from '../api/tmdb';
+import type { Recap } from '../api/recaps';
+import { generateRecap } from '../api/recaps';
+import { useAuth } from '../auth';
+import RecapBuilder from './RecapBuilder';
+import type { RecapSelection } from './RecapBuilder';
+import RecapView from './RecapView';
+import { BackButton, EmptyState, Notice, Poster, useElapsed } from './ui';
+
+/** How many episodes and seasons a selection covers, for the progress panel. */
+function selectionSize(show: ShowDetails, selection: RecapSelection) {
+  const start = selection.from ?? { season: show.seasons[0]?.season_number ?? 1, episode: 1 };
+  let episodes = 0;
+  for (const season of show.seasons) {
+    const n = season.season_number;
+    if (n < start.season || n > selection.to.season) continue;
+    const first = n === start.season ? start.episode : 1;
+    const last = n === selection.to.season ? selection.to.episode : season.episode_count;
+    episodes += Math.max(0, last - first + 1);
+  }
+  return { episodes, seasons: selection.to.season - start.season + 1 };
+}
+
+function RecapProgress({ showName, size }: { showName: string; size: { episodes: number; seasons: number } }) {
+  const elapsed = useElapsed(true);
+  const step = elapsed < 4 ? 0 : elapsed < 12 ? 1 : 2;
+  const steps = [
+    `Read ${size.episodes} episode ${size.episodes === 1 ? 'summary' : 'summaries'}`,
+    'Following the main plot threads',
+    size.seasons === 1 ? 'Writing the chapter' : `Writing chapters for ${size.seasons} seasons`,
+  ];
+  // Eases toward 92% so the bar never claims to be finished before it is.
+  const percent = Math.min(92, Math.round((1 - Math.exp(-elapsed / 14)) * 100));
+  return (
+    <div className="panel recap-progress" role="status" aria-live="polite">
+      <div className="recap-progress-head">
+        <h2>Writing your recap of {showName}</h2>
+        <span>{elapsed} s</span>
+      </div>
+      <div className="progress-track" aria-hidden="true"><div className="progress-fill" style={{ width: `${percent}%` }} /></div>
+      <ol>
+        {steps.map((label, index) => (
+          <li key={label} className={index < step ? 'done' : index === step ? 'current' : ''}>
+            <span className="step-dot" aria-hidden="true">{index < step && <Check size={12} strokeWidth={3} />}</span>
+            {label}
+          </li>
+        ))}
+      </ol>
+      {elapsed > 45 && <p className="muted small">Taking longer than usual. Hang tight.</p>}
+    </div>
+  );
+}
+
+function GuestLimitCard({ next }: { next: string }) {
+  const query = `?next=${encodeURIComponent(next)}`;
+  return (
+    <section className="panel guest-limit" role="alert">
+      <h2>You’ve used your free recap</h2>
+      <p>Sign in to keep going. Your recaps are saved and you can share them.</p>
+      <div className="guest-limit-actions">
+        <Link className="button button-primary" to={`/signup${query}`}>Create account</Link>
+        <a className="button button-google" href={`/api/auth/google?flow=signup&next=${encodeURIComponent(next)}`}>Continue with Google</a>
+      </div>
+      <p className="guest-limit-signin">Have an account? <Link to={`/login${query}`}>Sign in</Link></p>
+    </section>
+  );
+}
+
+function ShowSkeleton() {
+  return (
+    <div className="container page" aria-busy="true" aria-label="Loading show">
+      <div className="skeleton" style={{ height: 20, width: 120, marginBottom: 16 }} />
+      <div className="show-header">
+        <div className="skeleton" style={{ width: 168, aspectRatio: '2 / 3', borderRadius: 12 }} />
+        <div className="show-header-text" style={{ gap: 14 }}>
+          <div className="skeleton" style={{ height: 40, width: '40%', borderRadius: 8 }} />
+          <div className="skeleton" style={{ height: 14, width: '55%' }} />
+          <div className="skeleton" style={{ height: 14, width: '85%', marginTop: 10 }} />
+          <div className="skeleton" style={{ height: 14, width: '75%' }} />
+        </div>
+      </div>
+      <div className="skeleton" style={{ height: 220, borderRadius: 16 }} />
+    </div>
+  );
+}
 
 export default function ShowPage() {
-  const { showName } = useParams<{ showName: string }>();
-  const [recap, setRecap] = useState('');
-  const [loading, setLoading] = useState(false);
+  const { showId = '' } = useParams<{ showId: string }>();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const numericId = /^\d+$/.test(showId) ? Number(showId) : null;
+
+  const [show, setShow] = useState<ShowDetails | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [pending, setPending] = useState<{ episodes: number; seasons: number } | null>(null);
   const [requestError, setRequestError] = useState('');
-  const [recapScope, setRecapScope] = useState<{ season: number; episode: number } | null>(null);
-  const [requestedEpisode, setRequestedEpisode] = useState<{ season: number; episode: number } | null>(null);
-  const [posterUrl, setPosterUrl] = useState<string | null>(null);
-  const [showOverview, setShowOverview] = useState<string>('');
-  const [showDetailsLoading, setShowDetailsLoading] = useState(false);
-  const [detailsElapsed, setDetailsElapsed] = useState(0);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [recapPersisted, setRecapPersisted] = useState<boolean | null>(null);
+  const [guestLimited, setGuestLimited] = useState(false);
+  const [result, setResult] = useState<{ recap: Recap; persisted: boolean; guestRecapsLeft: number | null } | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
 
+  // Older links used the show name; resolve those to the TMDB id.
+  useEffect(() => {
+    if (numericId) return;
+    let active = true;
+    fetchShowByName(decodeURIComponent(showId).replace(/-/g, ' '))
+      .then((match) => {
+        if (!active) return;
+        if (match) navigate(`/show/${match.id}`, { replace: true });
+        else setLoadError('We couldn’t find that show.');
+      })
+      .catch(() => { if (active) setLoadError('We couldn’t find that show.'); });
+    return () => { active = false; };
+  }, [numericId, showId, navigate]);
 
   useEffect(() => {
-    async function loadShowData() {
-      if (!showName) return;
-      setShowDetailsLoading(true);
-      try {
-        const name = showName.replace(/-/g, ' ');
-        const show: TVShow | null = await fetchShowByName(name);
-        if (show) {
-          setPosterUrl(getPosterUrl(show.poster_path));
-          setShowOverview(show.overview);
-        } else {
-          setPosterUrl('/placeholder.png');
-          setShowOverview('');
-        }
-      } catch {
-        setPosterUrl('/placeholder.png');
-        setShowOverview('');
-      } finally {
-        setShowDetailsLoading(false);
-      }
-    }
-    loadShowData();
-  }, [showName]);
+    if (!numericId) return;
+    let active = true;
+    setShow(null);
+    setResult(null);
+    setLoadError('');
+    fetchShowDetails(numericId)
+      .then((details) => { if (active) setShow(details); })
+      .catch((error: unknown) => { if (active) setLoadError(error instanceof Error ? error.message : 'Could not load this show.'); });
+    return () => { active = false; };
+  }, [numericId]);
 
   useEffect(() => {
-    if (!showDetailsLoading) { setDetailsElapsed(0); return; }
-    const timer = window.setInterval(() => setDetailsElapsed((seconds) => seconds + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [showDetailsLoading]);
+    if (show) document.title = `${show.name} · Afterword`;
+    return () => { document.title = 'Afterword · TV recaps'; };
+  }, [show]);
 
-  useEffect(() => {
-    if (!loading) { setElapsedSeconds(0); return; }
-    const timer = window.setInterval(() => setElapsedSeconds((seconds) => seconds + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [loading]);
-
-
-  async function handleGenerate(show: string, season: number, episode: number) {
+  async function handleGenerate(selection: RecapSelection) {
+    if (!show) return;
+    setPending(selectionSize(show, selection));
+    setRequestError('');
+    setGuestLimited(false);
+    setResult(null);
+    window.setTimeout(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
     try {
-      setLoading(true);
-      setRequestedEpisode({ season, episode });
-      setRequestError('');
-      const res = await fetch('/api/recaps/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          show: showName || show,
-          season_no: season,
-          episode_no: episode,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not generate recap');
-      setRecap(data.summary);
-      setRecapScope({ season, episode });
-      setRecapPersisted(Boolean(data.persisted));
-    } catch (err) {
-      console.error('Error fetching recap:', err);
-      setRequestError(err instanceof Error ? err.message : 'Could not generate recap');
+      const response = await generateRecap({ tmdbId: show.id, show: show.name, ...selection });
+      setResult({ recap: response.recap, persisted: response.persisted, guestRecapsLeft: response.guestRecapsLeft });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'GUEST_LIMIT') setGuestLimited(true);
+      else setRequestError(error instanceof Error ? error.message : 'Could not write the recap.');
     } finally {
-      setLoading(false);
+      setPending(null);
     }
   }
 
-  return (
-    <>
-      <div className="show-page-container">
-        <div className="show-page-content">
-          {/* LEFT COLUMN - Title, Overview, Form, Recap */}
-          <div className="show-selector-container">
-            <h1 className="show-title">
-              {showName ? showName.replace(/-/g, ' ') : 'Select a Show'}
-            </h1>
-
-            {showOverview && <p className="show-description">{showOverview}</p>}
-
-            <ShowSelector
-              onGenerate={handleGenerate}
-              selectedShow={showName || ''}
-              isLoading={loading}
-              loadingLabel="Generating…"
-            />
-
-            {requestError && <p className="request-error" role="alert">{requestError}</p>}
-
-            {loading && (
-              <div className="loading-container recap-loading-panel fade-in">
-                <p className="recap-loading-eyebrow">Your story, taking shape</p>
-                <div className="story-journey" aria-hidden="true">
-                  <span className="story-journey-rail"><i /></span>
-                  <div className="story-journey-card">
-                    <span className="story-journey-index">{requestedEpisode ? `S${requestedEpisode.season} · E${requestedEpisode.episode}` : 'EPISODE'}</span>
-                    <span className="story-journey-label">Episode</span>
-                  </div>
-                  <div className="story-journey-card">
-                    <span className="story-journey-index">01</span>
-                    <span className="story-journey-label">Main plot</span>
-                  </div>
-                  <div className="story-journey-card story-journey-card-final">
-                    <span className="story-journey-index">✳</span>
-                    <span className="story-journey-label">Your recap</span>
-                  </div>
-                </div>
-                <p className="loading-text" role="status" aria-live="polite">{elapsedSeconds < 4 ? 'Finding the episode’s story…' : elapsedSeconds < 12 ? 'Following the main plot threads…' : 'Writing your concise recap…'}</p>
-                <p className="loading-detail">{elapsedSeconds < 45 ? `About ${45 - elapsedSeconds} seconds estimated · ${elapsedSeconds}s elapsed` : `${elapsedSeconds}s elapsed · taking longer than usual; still waiting on the recap provider`}</p>
-              </div>
-            )}
-
-            {recap && !loading && (
-              <div className="recap-container">
-                <div className="recap-header">
-                  <svg
-                    className="recap-icon"
-                    fill="currentColor"
-                    viewBox="0 0 20 20"
-                  >
-                    <path
-                      fillRule="evenodd"
-                      d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
-                      clipRule="evenodd"
-                    />
-                  </svg>
-                  <h3 className="recap-title">Story so far</h3>
-                </div>
-                {recapScope && <p className="recap-scope">Through Season {recapScope.season}, Episode {recapScope.episode}</p>}
-                <div className="recap-content"><SeasonRecap text={recap} throughSeason={recapScope?.season} throughEpisode={recapScope?.episode} /></div>
-                {recapPersisted ? <p className="recap-save-note">Saved to your account.</p> : <p className="recap-save-note">Guest recap · this recap will not be saved. <Link to="/signup">Create an account</Link></p>}
-
-              </div>
-            )}
-          </div>
-
-          {/* RIGHT COLUMN - Poster */}
-          <div className="show-details">
-            {showDetailsLoading && <div className="async-loader show-details-loader"><span className="async-line-loader" aria-hidden="true"><i /></span><p>Loading show details… · {detailsElapsed}s elapsed</p></div>}
-            {posterUrl && (
-              <div className="show-poster">
-                <img src={posterUrl} alt={showName || 'Show poster'} />
-              </div>
-            )}
-          </div>
-        </div>
+  if (loadError) {
+    return (
+      <div className="container page">
+        <BackButton label="Back to Browse" />
+        <EmptyState title="Show not available" action={<Link className="button button-secondary" to="/shows">Browse shows</Link>}>{loadError}</EmptyState>
       </div>
-    </>
+    );
+  }
+  if (!show) return <ShowSkeleton />;
+
+  const years = [yearOf(show.first_air_date), show.status === 'Ended' || show.status === 'Canceled' ? yearOf(show.last_air_date) : 'present'].filter(Boolean).join('–');
+  const meta = [
+    years,
+    `${show.number_of_seasons} ${show.number_of_seasons === 1 ? 'season' : 'seasons'}`,
+    `${show.number_of_episodes} episodes`,
+    show.vote_average ? `★ ${show.vote_average.toFixed(1)}` : '',
+    show.genres.slice(0, 2).join(', '),
+    show.networks[0] ?? '',
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <div className="container page show-page">
+      <BackButton label="Back to Browse" />
+
+      <section className="show-header">
+        <Poster src={getPosterUrl(show.poster_path, 'w342')} alt={`${show.name} poster`} />
+        <div className="show-header-text">
+          <h1>{show.name}</h1>
+          <p className="show-meta">{meta}</p>
+          {show.overview && <p className="show-overview">{show.overview}</p>}
+        </div>
+      </section>
+
+      <section className="panel range-panel" aria-labelledby="range-heading">
+        <h2 id="range-heading" className="panel-title">Choose episodes</h2>
+        <RecapBuilder key={show.id} show={show} loading={Boolean(pending)} onSubmit={handleGenerate} />
+      </section>
+
+      <div className="result-column" ref={resultRef}>
+        {requestError && <Notice>{requestError}</Notice>}
+        {pending && <RecapProgress showName={show.name} size={pending} />}
+        {result && !pending && (
+          <>
+            <RecapView
+              recap={result.recap}
+              show={show}
+              canShare={result.persisted}
+              savedNote={result.persisted ? 'saved to your library' : user ? 'couldn’t be saved' : 'guest recap, not saved'}
+              onChange={(recap) => setResult((current) => current && { ...current, recap })}
+            />
+            {!result.persisted && !user && (
+              <p className="recap-footnote">
+                {result.guestRecapsLeft === 0 ? 'That was your free recap. ' : ''}
+                <Link to={`/signup?next=${encodeURIComponent(`/show/${show.id}`)}`}>Create an account</Link> to make more, save and share them.
+              </p>
+            )}
+          </>
+        )}
+        {guestLimited && !pending && <GuestLimitCard next={`/show/${show.id}`} />}
+      </div>
+    </div>
   );
 }

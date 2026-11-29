@@ -11,3 +11,5 @@ node_modules/
 
 # Vite cache
 dist/
+.env.backup-*
+.DS_Store

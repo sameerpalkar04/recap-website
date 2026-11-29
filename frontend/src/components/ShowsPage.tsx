@@ -1,112 +1,84 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Search } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Search, X } from 'lucide-react';
 import ShowCard from './ShowCard';
 import ShowAutocomplete from './ShowAutocomplete';
-import { fetchPopularShowPage, searchShows } from '../api/tmdb';
+import { fetchPopularShowPage, searchShows, showPath } from '../api/tmdb';
 import type { TVShow } from '../api/tmdb';
+import { EmptyState, Loader, Notice, PageHeader } from './ui';
 
 export default function ShowsPage() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const routeQuery = searchParams.get('q')?.trim() ?? '';
-  const [shows, setShows] = useState<TVShow[]>([]);
-  const [query, setQuery] = useState(routeQuery);
-  const [activeQuery, setActiveQuery] = useState(routeQuery);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const activeQuery = searchParams.get('q')?.trim() ?? '';
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const [query, setQuery] = useState(activeQuery);
+  const [data, setData] = useState<{ key: string; shows: TVShow[]; totalPages: number; error: string } | null>(null);
+  const key = `${activeQuery}|${page}`;
 
-  useEffect(() => {
-    setQuery(routeQuery);
-    setActiveQuery(routeQuery);
-    setPage(1);
-  }, [routeQuery]);
-
-  useEffect(() => {
-    if (!loading) { setElapsedSeconds(0); return; }
-    const timer = window.setInterval(() => setElapsedSeconds((seconds) => seconds + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [loading]);
+  useEffect(() => { setQuery(activeQuery); }, [activeQuery]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError('');
-    const request = activeQuery
-      ? searchShows(activeQuery, page)
-      : fetchPopularShowPage(page);
-    request.then((result) => {
-      if (!active) return;
-      setShows(result.results);
-      setTotalPages(Math.min(result.total_pages || 1, 500));
-    }).catch((requestError: unknown) => {
-      if (active) setError(requestError instanceof Error ? requestError.message : 'Could not load shows.');
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
+    (activeQuery ? searchShows(activeQuery, page) : fetchPopularShowPage(page))
+      .then((result) => { if (active) setData({ key, shows: result.results, totalPages: Math.min(result.total_pages || 1, 500), error: '' }); })
+      .catch((error: unknown) => { if (active) setData({ key, shows: [], totalPages: 1, error: error instanceof Error ? error.message : 'Could not load shows.' }); });
     return () => { active = false; };
-  }, [activeQuery, page]);
+  }, [activeQuery, page, key]);
 
-  function handleSearch(event: FormEvent<HTMLFormElement>) {
+  const loading = data?.key !== key;
+
+  function apply(term: string, nextPage = 1) {
+    const params: Record<string, string> = {};
+    if (term.trim()) params.q = term.trim();
+    if (nextPage > 1) params.page = String(nextPage);
+    setSearchParams(params);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    applySearch(query);
-  }
-
-  function applySearch(value: string) {
-    const term = value.trim();
-    setQuery(term);
-    setActiveQuery(term);
-    setPage(1);
-    setSearchParams(term ? { q: term } : {});
-  }
-
-  function handleSelectShow(show: TVShow) {
-    applySearch(show.name);
-  }
-
-  function clearSearch() {
-    applySearch('');
+    apply(query);
   }
 
   return (
-    <section className="catalog-page">
-      <p className="eyebrow">Browse the catalogue</p>
-      <h1 className="page-title">TV Shows</h1>
-      <p className="page-intro">Find a show, pick an episode, and get caught up.</p>
-      <form className="catalog-search" onSubmit={handleSearch}>
-        <Search size={18} aria-hidden="true" />
+    <div className="container page">
+      <PageHeader title={activeQuery ? `Results for “${activeQuery}”` : 'Find a show'}>
+        {activeQuery ? '' : 'Popular right now'}
+      </PageHeader>
+
+      <form className="search-bar" onSubmit={handleSubmit} role="search">
+        <Search size={18} aria-hidden="true" className="search-bar-icon" />
         <ShowAutocomplete
           query={query}
           onQueryChange={setQuery}
-          onSelect={handleSelectShow}
-          onSearch={applySearch}
+          onSelect={(show) => navigate(showPath(show))}
+          onSearch={(term) => apply(term)}
           placeholder="Search TV shows"
           ariaLabel="Search TV shows"
-          className="catalog-autocomplete"
-          inputClassName="catalog-autocomplete-input"
+          inputClassName="input-lg"
         />
-        <button type="submit">Search</button>
-        {activeQuery && <button type="button" className="text-button" onClick={clearSearch}>Clear</button>}
+        {activeQuery && <button type="button" className="icon-button" aria-label="Clear search" onClick={() => { setQuery(''); apply(''); }}><X size={18} /></button>}
+        <button type="submit" className="button button-primary">Search</button>
       </form>
-      <div className="catalog-heading">
-        <h2>{activeQuery ? `Results for “${activeQuery}”` : 'Popular right now'}</h2>
-        <span>{shows.length ? `${shows.length} shows on this page` : ''}</span>
-      </div>
-      {loading ? <div className="async-loader"><span className="async-line-loader" aria-hidden="true"><i /></span><p>Loading shows… · {elapsedSeconds}s elapsed</p></div> : error ? <p className="page-message" role="alert">{error}</p> : shows.length ? (
-        <div className="catalog-grid">
-          {shows.map((show) => <ShowCard key={show.id} show={show} />)}
-        </div>
-      ) : <p className="page-message">No shows found. Try another title.</p>}
-      {!loading && !error && totalPages > 1 && (
-        <nav className="pagination" aria-label="Show catalogue pages">
-          <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</button>
-          <span>Page {page} of {totalPages}</span>
-          <button type="button" disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)}>Next</button>
-        </nav>
+
+      {loading ? <Loader label="Loading shows" /> : data?.error ? <Notice>{data.error}</Notice> : data && data.shows.length ? (
+        <>
+          <div className="show-grid">
+            {data.shows.map((show) => <ShowCard key={show.id} show={show} />)}
+          </div>
+          {data.totalPages > 1 && (
+            <nav className="pagination" aria-label="Pages">
+              <button type="button" className="button button-secondary button-sm" disabled={page <= 1} onClick={() => apply(activeQuery, page - 1)}>Previous</button>
+              <span>Page {page} of {data.totalPages}</span>
+              <button type="button" className="button button-secondary button-sm" disabled={page >= data.totalPages} onClick={() => apply(activeQuery, page + 1)}>Next</button>
+            </nav>
+          )}
+        </>
+      ) : (
+        <EmptyState title="No shows found">Check the spelling or try a different title.</EmptyState>
       )}
-    </section>
+    </div>
   );
 }

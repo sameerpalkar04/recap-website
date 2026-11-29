@@ -1,44 +1,30 @@
 import { useRef } from 'react';
+import type { ReactNode } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { TVShow } from '../api/tmdb';
 import ShowCard from './ShowCard';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import '../styles.css';
 
-interface ShowRowProps {
-  title: string;
-  shows: TVShow[];
-  size?: 'small' | 'normal' | 'large';
-}
+export default function ShowRow({ title, shows, action }: { title: string; shows: TVShow[]; action?: ReactNode }) {
+  const trackRef = useRef<HTMLDivElement>(null);
 
-export default function ShowRow({ title, shows, size = 'normal' }: ShowRowProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const scroll = (direction: 'left' | 'right') => {
-    const container = containerRef.current;
-    if (container) {
-      const scrollAmount = direction === 'left' ? -300 : 300;
-      container.scrollBy({ left: scrollAmount, behavior: 'smooth' });
-    }
-  };
+  function scroll(direction: 1 | -1) {
+    const track = trackRef.current;
+    if (track) track.scrollBy({ left: direction * track.clientWidth * 0.8, behavior: 'smooth' });
+  }
 
   return (
-    <div className="show-grid">
-      <h2 className="show-row-title">{title}</h2>
-      <div className="show-row-container">
-        <button className="scroll-arrow left" onClick={() => scroll('left')}>
-          <ChevronLeft />
-        </button>
-
-        <div ref={containerRef} className="show-row-scroll">
-          {shows.map((show) => (
-            <ShowCard key={show.id} show={show} size={size} />
-          ))}
+    <section className="show-row">
+      <div className="section-heading">
+        <h2>{title}</h2>
+        <div className="section-heading-actions">
+          {action}
+          <button type="button" className="icon-button" aria-label={`Scroll ${title} left`} onClick={() => scroll(-1)}><ChevronLeft size={18} /></button>
+          <button type="button" className="icon-button" aria-label={`Scroll ${title} right`} onClick={() => scroll(1)}><ChevronRight size={18} /></button>
         </div>
-
-        <button className="scroll-arrow right" onClick={() => scroll('right')}>
-          <ChevronRight />
-        </button>
       </div>
-    </div>
+      <div ref={trackRef} className="show-row-track">
+        {shows.map((show) => <ShowCard key={show.id} show={show} />)}
+      </div>
+    </section>
   );
 }
