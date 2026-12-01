@@ -13,13 +13,12 @@ import UsageMeter from './UsageMeter';
 
 type Section = 'appearance' | 'narration' | 'password';
 
-const THEMES: { value: ThemePreference; label: string; hint: string; preview: string; line: string; accent: string }[] = [
-  { value: 'system', label: 'System', hint: 'Match your device', preview: 'linear-gradient(90deg, #f6f7f9 50%, #131317 50%)', line: '#9aa1ae', accent: '#3f7df4' },
-  { value: 'light', label: 'Light', hint: 'Always light', preview: '#f6f7f9', line: '#cfd4dd', accent: '#2563eb' },
-  { value: 'dark', label: 'Dark', hint: 'Always dark', preview: '#131317', line: '#34343c', accent: '#5b9bff' },
+const THEMES: { value: ThemePreference; label: string; preview: string; line: string; accent: string }[] = [
+  { value: 'system', label: 'System', preview: 'linear-gradient(90deg, #f6f7f9 50%, #131317 50%)', line: '#9aa1ae', accent: '#3f7df4' },
+  { value: 'light', label: 'Light', preview: '#f6f7f9', line: '#cfd4dd', accent: '#2563eb' },
+  { value: 'dark', label: 'Dark', preview: '#131317', line: '#34343c', accent: '#5b9bff' },
 ];
 
-const VOICE_HINTS: Record<VoiceGender, string> = { female: 'Warm and conversational', male: 'Clear and measured' };
 
 function Saved({ show }: { show: boolean }) {
   if (!show) return null;
@@ -65,8 +64,7 @@ function PasswordForm({ hasPassword, onDone }: { hasPassword: boolean; onDone: (
       )}
       <div className="field">
         <label htmlFor="new-password">New password</label>
-        <input id="new-password" className="input" type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} aria-describedby="new-password-hint" />
-        <span id="new-password-hint" className="field-hint">8+ characters. Other devices will be signed out.</span>
+        <input id="new-password" className="input" type="password" autoComplete="new-password" minLength={8} placeholder="At least 8 characters" value={next} onChange={(event) => setNext(event.target.value)} />
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="submit" className="button button-primary button-sm" disabled={busy}>{busy && <Spinner size={14} />}{hasPassword ? 'Change password' : 'Set password'}</button>
@@ -100,7 +98,7 @@ function DangerZone() {
     <div className="danger-zone">
       <div style={{ minWidth: 0 }}>
         <strong>Delete account</strong>
-        <p>Removes your account and every saved recap. Shared links stop working. This can’t be undone.</p>
+        <p>This can’t be undone.</p>
         {error && <p className="field-hint error">{error}</p>}
       </div>
       {confirming ? (
@@ -151,10 +149,7 @@ export default function SettingsPage() {
 
         <section className="settings-section" aria-labelledby="appearance-heading">
           <div className="settings-section-head">
-            <div>
-              <h2 id="appearance-heading">Appearance</h2>
-              <p>Story mode always plays in dark.</p>
-            </div>
+            <h2 id="appearance-heading">Appearance</h2>
             <Saved show={saved === 'appearance'} />
           </div>
           <div className="theme-options" role="radiogroup" aria-labelledby="appearance-heading">
@@ -172,7 +167,7 @@ export default function SettingsPage() {
                   <i style={{ width: '70%', background: option.line }} />
                   <i style={{ width: '30%', height: 10, marginTop: 6, background: option.accent }} />
                 </span>
-                <span className="choice-label"><strong>{option.label}</strong><span>{option.hint}</span></span>
+                <span className="choice-label"><strong>{option.label}</strong></span>
               </button>
             ))}
           </div>
@@ -180,16 +175,13 @@ export default function SettingsPage() {
 
         <section className="settings-section" aria-labelledby="narration-heading">
           <div className="settings-section-head">
-            <div>
-              <h2 id="narration-heading">Story mode narration</h2>
-              <p>Used when you press Listen.</p>
-            </div>
+            <h2 id="narration-heading">Narration</h2>
             <Saved show={saved === 'narration'} />
           </div>
           <div className="voice-choices" role="radiogroup" aria-label="Narrator">
             {(['female', 'male'] as VoiceGender[]).map((gender) => (
               <button key={gender} type="button" role="radio" aria-checked={narration.gender === gender} className="choice voice-choice" onClick={() => updateNarration({ gender })}>
-                <span className="choice-label" style={{ padding: 0 }}><strong>{VOICE_LABELS[gender]}</strong><span>{VOICE_HINTS[gender]}</span></span>
+                <span className="choice-label" style={{ padding: 0 }}><strong>{VOICE_LABELS[gender]}</strong></span>
                 <span className="radio-dot" aria-hidden="true" />
               </button>
             ))}
@@ -205,10 +197,7 @@ export default function SettingsPage() {
             </div>
           </div>
           <div className="setting-row">
-            <div>
-              <span className="setting-name" id="ai-voices-label">Natural AI voices</span>
-              <p>Falls back to your device’s voice when unavailable.</p>
-            </div>
+            <span className="setting-name" id="ai-voices-label">AI voices</span>
             <button type="button" role="switch" className="switch" aria-labelledby="ai-voices-label" aria-checked={narration.engine === 'ai'} onClick={() => updateNarration({ engine: narration.engine === 'ai' ? 'device' : 'ai' })}>
               <span aria-hidden="true" />
             </button>
@@ -217,10 +206,7 @@ export default function SettingsPage() {
 
         <section className="settings-section" aria-labelledby="usage-heading">
           <div className="settings-section-head">
-            <div>
-              <h2 id="usage-heading">Recap usage</h2>
-              <p>New recaps are written by AI, so there’s a daily allowance.</p>
-            </div>
+            <h2 id="usage-heading">Recap usage</h2>
           </div>
           <UsageMeter />
         </section>
@@ -252,7 +238,7 @@ export default function SettingsPage() {
               <DangerZone />
             </>
           ) : (
-            <p className="muted"><Link to="/login?next=%2Fsettings">Sign in</Link> to manage your account. Appearance and narration are saved on this device.</p>
+            <Link className="button button-secondary button-sm settings-signin" to="/login?next=%2Fsettings">Sign in</Link>
           )}
         </section>
       </div>

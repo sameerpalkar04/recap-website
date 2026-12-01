@@ -10,5 +10,8 @@
     "stop": "docker compose -f docker-compose.yml -f docker-compose.dev.yml stop postgres redis",
     "dev": "npm run dev --workspace=backend & npm run dev --workspace=frontend",
     "install:all": "npm install --workspaces"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

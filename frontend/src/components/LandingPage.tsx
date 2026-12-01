@@ -54,7 +54,6 @@ function Hero({ shows }: { shows: TVShow[] }) {
       <div className="container hero-inner">
         <div className="hero-copy">
           <h1>Catch up without spoilers</h1>
-          <p className="hero-lede">Recaps up to the episode you’re on.</p>
           <div className="hero-search" role="search">
             <div className="hero-search-field">
               <Search size={18} className="hero-search-icon" aria-hidden="true" />

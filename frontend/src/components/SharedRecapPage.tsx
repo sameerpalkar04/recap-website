@@ -34,12 +34,10 @@ export default function SharedRecapPage() {
     <div className="shared-page">
       {backdrop && <div className="shared-backdrop" style={{ backgroundImage: `url(${backdrop})` }} aria-hidden="true" />}
       <div className="container container-narrow page">
-        <p className="eyebrow">{recap.sharedBy ? `Shared by ${recap.sharedBy}` : 'Shared recap'}</p>
         <div className="panel">
           <RecapView recap={recap} show={show} />
         </div>
         <div className="shared-cta">
-          <p>Need a recap for something else you’re watching?</p>
           <Link className="button button-primary" to={recap.tmdbId ? `/show/${recap.tmdbId}` : '/shows'}>Make your own recap</Link>
         </div>
       </div>

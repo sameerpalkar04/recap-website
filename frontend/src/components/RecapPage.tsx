@@ -63,7 +63,6 @@ export default function RecapPage() {
             recap={recap}
             show={show}
             canShare
-            savedNote="saved to your library"
             autoPlay={params.get('play') === '1'}
             onChange={(updated) => setRecap((current) => (current ? { ...current, ...updated } : updated))}
           />

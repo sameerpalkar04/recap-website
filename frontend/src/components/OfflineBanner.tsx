@@ -24,7 +24,7 @@ export default function OfflineBanner() {
   return (
     <div className="offline-banner" role="status">
       <WifiOff size={16} aria-hidden="true" />
-      <span>You’re offline. Shows and recaps won’t load until you reconnect.</span>
+      <span>You’re offline</span>
     </div>
   );
 }

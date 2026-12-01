@@ -63,9 +63,7 @@ export default function ShowsPage() {
 
   return (
     <div className="container page">
-      <PageHeader title={activeQuery ? `Results for “${activeQuery}”` : 'Find a show'}>
-        {activeQuery ? '' : 'Popular right now'}
-      </PageHeader>
+      <PageHeader title={activeQuery ? `Results for “${activeQuery}”` : 'Find a show'} />
 
       <form className="search-bar" onSubmit={handleSubmit} role="search">
         <Search size={18} aria-hidden="true" className="search-bar-icon" />
@@ -96,7 +94,7 @@ export default function ShowsPage() {
           )}
         </>
       ) : (
-        <EmptyState title="No shows found">Check the spelling or try a different title.</EmptyState>
+        <EmptyState title="No shows found" />
       )}
     </div>
   );

@@ -161,7 +161,7 @@ export default function StoryMode({ recap, show, media, onClose }: Props) {
           ))}
         </div>
         <div className="story-mode-bar">
-          <span className="story-mode-show">{recap.show} <span className="muted">· {rangeLabel(recap)}</span></span>
+          <span className="story-mode-show">{recap.show}</span>
           <div className="story-mode-controls">
             {NARRATION_SUPPORTED && (
               <VoiceSettings narrator={narrator} narrating={narrating} previewText={`Previously on ${recap.show}. Here's everything you need to know before the next episode.`} />
@@ -192,14 +192,12 @@ export default function StoryMode({ recap, show, media, onClose }: Props) {
       <div className="story-mode-stage" key={index} aria-live="polite">
         {slide.kind === 'intro' && (
           <div className="slide slide-intro">
-            <span className="slide-kicker">Previously on</span>
             <h2>{recap.show}</h2>
             <p>{recap.fromSeason ? `Catching up on ${rangeLabel(recap)}` : `The story through Season ${recap.seasonNo}, Episode ${recap.episodeNo}`}</p>
             <div className="slide-intro-actions">
               {NARRATION_SUPPORTED && !narrating && (
                 <button type="button" className="button button-primary" onClick={toggleNarration}><Headphones size={16} /> Listen to the story</button>
               )}
-              <span className="slide-hint">{narrating ? 'Narrating… press V to stop' : 'or press → to read at your own pace'}</span>
             </div>
           </div>
         )}

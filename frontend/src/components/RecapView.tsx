@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Link2, Lock, Play } from 'lucide-react';
 import type { Recap } from '../api/recaps';
-import { LENGTH_LABELS, recapAsText, setRecapShared, shareUrl } from '../api/recaps';
+import { recapAsText, setRecapShared, shareUrl } from '../api/recaps';
 import type { ShowDetails } from '../api/tmdb';
 import SeasonRecap from './SeasonRecap';
 import AskBox from './AskBox';
@@ -16,8 +16,6 @@ interface Props {
   /** Saved recaps can be shared; guest recaps cannot. */
   canShare?: boolean;
   onChange?: (recap: Recap) => void;
-  /** Short status after the detail level, e.g. "saved to your library". */
-  savedNote?: string;
   /** Open story mode as soon as the recap is shown. */
   autoPlay?: boolean;
 }
@@ -47,7 +45,7 @@ async function writeClipboard(text: string) {
   }
 }
 
-export default function RecapView({ recap, show, canShare = false, onChange, savedNote, autoPlay = false }: Props) {
+export default function RecapView({ recap, show, canShare = false, onChange, autoPlay = false }: Props) {
   const [copied, setCopied] = useState<'text' | 'link' | null>(null);
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState('');
@@ -93,14 +91,11 @@ export default function RecapView({ recap, show, canShare = false, onChange, sav
     try { onChange?.(await setRecapShared(recap.id, false)); } catch { setError('Couldn’t update sharing.'); } finally { setSharing(false); }
   }
 
-  const subtitle = [`${LENGTH_LABELS[recap.length] ?? 'Standard'} recap`, savedNote].filter(Boolean).join(' · ');
-
   return (
     <article className="recap-view">
       <header className="recap-view-header">
         <div style={{ minWidth: 0 }}>
           <h2>{recapTitle(recap)}</h2>
-          <p>{subtitle}{recap.shared ? ' · shared' : ''}</p>
         </div>
         <div className="recap-actions">
           <button type="button" className="button button-secondary" onClick={copyText} aria-live="polite">

@@ -45,11 +45,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           <button type="button" className="button button-primary" onClick={() => window.location.reload()}>Reload page</button>
           <a className="button button-secondary" href="/">Go home</a>
         </>}
-      >
-        {stale
-          ? 'A newer version is available. Reload to continue.'
-          : 'This page hit an unexpected problem. Reloading usually fixes it. If it keeps happening, try again in a few minutes.'}
-      </ErrorPage>
+      />
     );
   }
 }

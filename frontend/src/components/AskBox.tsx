@@ -48,16 +48,11 @@ export default function AskBox({ recap }: { recap: Recap }) {
     <section className="panel ask-box" aria-labelledby="ask-heading">
       <div className="ask-head">
         <MessageCircleQuestion size={20} aria-hidden="true" />
-        <div>
-          <h3 id="ask-heading">Ask about {recap.show}</h3>
-          <p className="muted">Answers only use episodes up to {point}, so nothing gets spoiled.</p>
-        </div>
+        <h3 id="ask-heading">Ask about the story so far</h3>
       </div>
 
       {!user ? (
-        <p className="ask-signin">
-          <Link to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}>Sign in</Link> to ask questions like “Who is that again?” or “Why did they do that?”
-        </p>
+        <Link className="button button-secondary ask-signin" to={`/login?next=${encodeURIComponent(location.pathname + location.search)}`}>Sign in to ask</Link>
       ) : (
         <>
           {thread.length > 0 && (
@@ -87,8 +82,8 @@ export default function AskBox({ recap }: { recap: Recap }) {
               type="text"
               value={question}
               maxLength={MAX_LENGTH}
-              placeholder={`e.g. Why did that happen? (up to ${point})`}
-              aria-label={`Ask a question about ${recap.show}`}
+              placeholder="Ask a question"
+              aria-label={`Ask a question about ${recap.show}, up to ${point}`}
               onChange={(event) => setQuestion(event.target.value)}
             />
             <button type="submit" className="button button-primary" disabled={busy || question.trim().length < 3} aria-label="Ask">

@@ -32,8 +32,6 @@ export default function NotFoundPage() {
         </form>
       }
       footer={<><Link to="/">Home</Link><Link to="/shows">Browse shows</Link><Link to="/recaps">My recaps</Link><Link to="/guide">User guide</Link></>}
-    >
-      The link may be mistyped, or the page may have moved. Try searching for the show instead.
-    </ErrorPage>
+    />
   );
 }

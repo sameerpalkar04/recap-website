@@ -26,6 +26,32 @@ npm start
 
 This starts PostgreSQL and Redis in Docker, waits until they're ready, then runs the backend (port 3001) and the frontend (http://localhost:5173) with labelled logs. Ctrl+C stops the backend and frontend; `npm run stop` also stops the database containers. On startup the backend logs a **Gemini check** line saying whether the API key and model work.
 
+## Deploy to Vercel (free)
+
+The frontend is served as static files and the Express backend runs as one Vercel Function (`api/index.mjs`). `vercel.json` routes `/api/*`, `/health` and shared `/r/:id` links to the function and everything else to the app. PostgreSQL and Redis come from free hosted services. `npm start` and Docker keep working unchanged.
+
+1. **Import the repo.** In Vercel, choose **Add New → Project**, import this GitHub repository and keep the defaults (`vercel.json` sets the build). Don't deploy yet if it offers; continue below first.
+2. **Add a database.** In the project, open **Storage** (or **Integrations**) → **Neon** (Postgres) → create a free database and connect it to the project. It adds `DATABASE_URL` / `POSTGRES_URL` automatically.
+3. **Add Redis.** Same place → **Upstash for Redis** → create a free database and connect it. It adds `REDIS_URL` / `KV_URL` automatically.
+4. **Add environment variables** (Settings → Environment Variables, for Production):
+
+   | Variable | Value |
+   | --- | --- |
+   | `TMDB_API_KEY` | Your TMDB key |
+   | `GEMINI_API_KEY` | Your Gemini key |
+   | `GEMINI_FALLBACK_MODELS` | e.g. `gemini-3.8-flash,gemini-3.1-flash-lite,gemini-flash-lite-latest` |
+   | `GROQ_API_KEY` / `GROQ_MODEL` | Optional backup AI (`openai/gpt-oss-120b`) |
+   | `AUTH_SESSION_SECRET` | A new secret: `openssl rand -base64 48` |
+   | `GLOBAL_RECAP_DAILY_LIMIT` | Optional site-wide daily cap, e.g. `50` |
+   | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Optional, for Google sign-in |
+
+   Not needed on Vercel: the site address, cookie security, proxy trust and Google callback URL are set automatically (`backend/env.js`). If you add a custom domain, set `FRONTEND_URL` to it.
+5. **Deploy** (Deployments → Redeploy, or push to `main`).
+6. **Google sign-in (optional):** in Google Cloud Console add `https://<your-project>.vercel.app/api/auth/google/callback` to the OAuth client's redirect URIs.
+7. **Check it:** open `https://<your-project>.vercel.app/health`. It should report `"database": true` and `"sharedCache": true`.
+
+Everything above runs on free tiers (Vercel Hobby is for personal, non-commercial projects). AI free quotas simply refuse requests when used up; nothing is charged unless you turn on billing with a provider.
+
 ## Run locally (step by step)
 
 1. Copy `backend/.env.example` to `backend/.env` and set `TMDB_API_KEY`, `GEMINI_API_KEY`, and the Google OAuth values described below.

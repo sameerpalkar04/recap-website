@@ -123,7 +123,6 @@ export default function RecapBuilder({ show, loading, onSubmit, progress = null,
   const count = invalid || fromIndex < 0 ? 0 : toIndex - fromIndex + 1;
   const start = fromKey ? parseKey(fromKey) : null;
   const end = toKey ? parseKey(toKey) : null;
-  const seasonSpan = start && end && !invalid ? end.season - start.season + 1 : 0;
 
   // "Since last time": you've moved past your saved place, so offer to recap only the new stretch.
   const progressIndex = progressKey ? aired.indexOf(progressKey) : -1;
@@ -158,13 +157,7 @@ export default function RecapBuilder({ show, loading, onSubmit, progress = null,
       {progress && progressLabel && (
         <div className="progress-banner" role="status">
           <BookmarkCheck size={18} aria-hidden="true" />
-          <span>
-            {atProgress
-              ? <>You’re up to <strong>{progressLabel}</strong>. Watched more since? Pick your new episode under “To”.</>
-              : toIndex > progressIndex
-                ? <>Last time you were up to <strong>{progressLabel}</strong>.</>
-                : <>You’re up to <strong>{progressLabel}</strong>. This recap stops before that.</>}
-          </span>
+          <span>{atProgress || toIndex <= progressIndex ? 'You’re up to' : 'Last time you were up to'} <strong>{progressLabel}</strong></span>
         </div>
       )}
       <div className="range-fields">
@@ -180,7 +173,7 @@ export default function RecapBuilder({ show, loading, onSubmit, progress = null,
         <span className="range-arrow" aria-hidden="true"><ArrowRight size={20} /></span>
         <div className="field range-field">
           <div className="field-head">
-            <label htmlFor="range-to">To (last episode you watched)</label>
+            <label htmlFor="range-to">Up to</label>
             {onSaveProgress && end && !invalid && (
               <button type="button" className="text-button range-reset" onClick={saveProgress} disabled={!seasons || atProgress || savingProgress} title="Remember this as the last episode you watched">
                 {atProgress ? <><BookmarkCheck size={14} aria-hidden="true" /> Your place</> : <><Bookmark size={14} aria-hidden="true" /> {savingProgress ? 'Saving…' : 'Save my place'}</>}
@@ -227,14 +220,10 @@ export default function RecapBuilder({ show, loading, onSubmit, progress = null,
           {sinceKey && sinceCount > 0 && (
             <label className="since-toggle">
               <input type="checkbox" checked={sinceActive} onChange={(event) => setFrom(event.target.checked ? sinceKey : firstKey)} />
-              <span>Only what’s new since last time <span className="muted">({sinceCount} episode{sinceCount === 1 ? '' : 's'}, from S{parseKey(sinceKey).season} E{parseKey(sinceKey).episode})</span></span>
+              <span>Only what’s new since last time</span>
             </label>
           )}
-          <p className="range-summary" aria-live="polite">
-            {invalid
-              ? <span className="field-hint error">“From” must come before “To”.</span>
-              : start && end && `${count} episode${count === 1 ? '' : 's'} across ${seasonSpan} season${seasonSpan === 1 ? '' : 's'} · S${start.season} E${start.episode} to S${end.season} E${end.episode}`}
-          </p>
+          {invalid && <p className="range-summary field-hint error" role="alert">“From” must come before “Up to”.</p>}
         </div>
       )}
 

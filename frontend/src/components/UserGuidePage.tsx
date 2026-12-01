@@ -19,7 +19,7 @@ const COMPARE: { label: string; guest: string; account: string }[] = [
 
 const SETTINGS = [
   { title: 'Appearance', body: 'System, Light or Dark' },
-  { title: 'Narrator', body: 'Female · Australian or Male · British' },
+  { title: 'Narrator', body: 'Female or male voice' },
   { title: 'Account', body: 'Password, sign out, delete' },
 ];
 

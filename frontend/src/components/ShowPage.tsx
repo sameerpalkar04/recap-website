@@ -54,7 +54,6 @@ function RecapProgress({ showName, size }: { showName: string; size: { episodes:
           </li>
         ))}
       </ol>
-      {elapsed > 45 && <p className="muted small">Taking longer than usual. Hang tight.</p>}
     </div>
   );
 }
@@ -64,12 +63,11 @@ function GuestLimitCard({ next }: { next: string }) {
   return (
     <section className="panel guest-limit" role="alert">
       <h2>You’ve used your free recap</h2>
-      <p>Sign in to keep going. Your recaps are saved and you can share them.</p>
       <div className="guest-limit-actions">
         <Link className="button button-primary" to={`/signup${query}`}>Create account</Link>
         <a className="button button-google" href={`/api/auth/google?flow=signup&next=${encodeURIComponent(next)}`}>Continue with Google</a>
+        <Link className="button button-ghost" to={`/login${query}`}>Sign in</Link>
       </div>
-      <p className="guest-limit-signin">Have an account? <Link to={`/login${query}`}>Sign in</Link></p>
     </section>
   );
 }
@@ -234,15 +232,8 @@ export default function ShowPage() {
               recap={result.recap}
               show={show}
               canShare={result.persisted}
-              savedNote={result.persisted ? 'saved to your library' : user ? 'couldn’t be saved' : 'guest recap, not saved'}
               onChange={(recap) => setResult((current) => current && { ...current, recap })}
             />
-            {!result.persisted && !user && (
-              <p className="recap-footnote">
-                {result.guestRecapsLeft === 0 ? 'That was your free recap. ' : ''}
-                <Link to={`/signup?next=${encodeURIComponent(`/show/${show.id}`)}`}>Create an account</Link> to make more, save and share them.
-              </p>
-            )}
           </>
         )}
         {guestLimited && !pending && <GuestLimitCard next={`/show/${show.id}`} />}

@@ -29,7 +29,7 @@ export const AI_VOICE_NAMES: Record<VoiceGender, string> = { female: 'Sulafat', 
 
 /** Each voice has one fixed accent: the female narrator is Australian, the male narrator British. */
 export const VOICE_ACCENT: Record<VoiceGender, VoiceAccent> = { female: 'au', male: 'gb' };
-export const VOICE_LABELS: Record<VoiceGender, string> = { female: 'Female · Australian', male: 'Male · British' };
+export const VOICE_LABELS: Record<VoiceGender, string> = { female: 'Female', male: 'Male' };
 
 let aiConfig: Promise<boolean> | null = null;
 let aiFailedThisSession = false;

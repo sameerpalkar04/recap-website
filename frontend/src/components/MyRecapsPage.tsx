@@ -117,7 +117,6 @@ export default function MyRecapsPage() {
       <div className="library-head">
         <div>
           <h1>My recaps</h1>
-          {recaps && <p>{count === 1 ? '1 saved recap' : `${count} saved recaps`}</p>}
         </div>
         {recaps && count > 0 && (
           <div className="input-icon">
@@ -131,9 +130,7 @@ export default function MyRecapsPage() {
       {!recaps && !error && <LibrarySkeleton />}
 
       {recaps && count === 0 && (
-        <EmptyState title="No recaps yet" action={<Link className="button button-primary" to="/shows">Find a show</Link>}>
-          Pick a show and the last episode you watched.
-        </EmptyState>
+        <EmptyState title="No recaps yet" action={<Link className="button button-primary" to="/shows">Find a show</Link>} />
       )}
 
       {recaps && count > 0 && visible.length === 0 && <p className="muted">No recaps match “{filter}”.</p>}
