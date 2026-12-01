@@ -12,6 +12,11 @@ export default defineConfig({
         target: 'http://localhost:3001',
         changeOrigin: true,
         secure: false
+      },
+      // Shared recap links: the backend adds link-preview tags to the app page.
+      '^/r/[0-9a-fA-F-]{36}/?$': {
+        target: 'http://localhost:3001',
+        secure: false
       }
     }
   }

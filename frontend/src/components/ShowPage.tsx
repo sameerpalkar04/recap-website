@@ -6,9 +6,13 @@ import { fetchShowByName, fetchShowDetails, getPosterUrl, yearOf } from '../api/
 import type { Recap } from '../api/recaps';
 import { generateRecap } from '../api/recaps';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
+import type { WatchProgress } from '../api/progress';
+import { getProgress, saveProgress } from '../api/progress';
 import RecapBuilder from './RecapBuilder';
 import type { RecapSelection } from './RecapBuilder';
 import RecapView from './RecapView';
+import UsageMeter from './UsageMeter';
 import { BackButton, EmptyState, Notice, Poster, useElapsed } from './ui';
 
 /** How many episodes and seasons a selection covers, for the progress panel. */
@@ -91,7 +95,8 @@ function ShowSkeleton() {
 export default function ShowPage() {
   const { showId = '' } = useParams<{ showId: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, status: authStatus } = useAuth();
+  const toast = useToast();
   const numericId = /^\d+$/.test(showId) ? Number(showId) : null;
 
   const [show, setShow] = useState<ShowDetails | null>(null);
@@ -101,6 +106,27 @@ export default function ShowPage() {
   const [guestLimited, setGuestLimited] = useState(false);
   const [result, setResult] = useState<{ recap: Recap; persisted: boolean; guestRecapsLeft: number | null } | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  // undefined while loading; null when there's none (or you're signed out).
+  const [progress, setProgress] = useState<WatchProgress | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (!numericId || authStatus === 'checking') return;
+    if (!user) { setProgress(null); return; }
+    let active = true;
+    setProgress(undefined);
+    getProgress(numericId).then((value) => { if (active) setProgress(value); }).catch(() => { if (active) setProgress(null); });
+    return () => { active = false; };
+  }, [numericId, user, authStatus]);
+
+  async function handleSaveProgress(position: { season: number; episode: number }) {
+    if (!show) return;
+    try {
+      setProgress(await saveProgress(show.id, show.name, position));
+      toast(`Saved: you’re up to S${position.season} E${position.episode}.`);
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Couldn’t save your place.');
+    }
+  }
 
   // Older links used the show name; resolve those to the TMDB id.
   useEffect(() => {
@@ -143,6 +169,8 @@ export default function ShowPage() {
     try {
       const response = await generateRecap({ tmdbId: show.id, show: show.name, ...selection });
       setResult({ recap: response.recap, persisted: response.persisted, guestRecapsLeft: response.guestRecapsLeft });
+      // The server moves your place forward after a recap; pick that up quietly.
+      if (user) getProgress(show.id).then((value) => setProgress(value)).catch(() => undefined);
     } catch (error) {
       if ((error as { code?: string }).code === 'GUEST_LIMIT') setGuestLimited(true);
       else setRequestError(error instanceof Error ? error.message : 'Could not write the recap.');
@@ -159,7 +187,7 @@ export default function ShowPage() {
       </div>
     );
   }
-  if (!show) return <ShowSkeleton />;
+  if (!show || progress === undefined) return <ShowSkeleton />;
 
   const years = [yearOf(show.first_air_date), show.status === 'Ended' || show.status === 'Canceled' ? yearOf(show.last_air_date) : 'present'].filter(Boolean).join('–');
   const meta = [
@@ -186,7 +214,15 @@ export default function ShowPage() {
 
       <section className="panel range-panel" aria-labelledby="range-heading">
         <h2 id="range-heading" className="panel-title">Choose episodes</h2>
-        <RecapBuilder key={show.id} show={show} loading={Boolean(pending)} onSubmit={handleGenerate} />
+        <RecapBuilder
+          key={show.id} // progress has loaded by now; later changes flow in as props without resetting your picks
+          show={show}
+          loading={Boolean(pending)}
+          onSubmit={handleGenerate}
+          progress={progress}
+          onSaveProgress={user ? handleSaveProgress : undefined}
+        />
+        <UsageMeter compact refreshKey={`${user?.id ?? 'guest'}:${pending ? 'pending' : result?.recap.id ?? ''}:${requestError}`} />
       </section>
 
       <div className="result-column" ref={resultRef}>

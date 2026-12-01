@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Afterword writes spoiler-free recaps of any TV show, up to exactly the episode you've watched." />
     <meta name="theme-color" content="#09090b" />
@@ -11,9 +14,24 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="preconnect" href="https://image.tmdb.org" />
+    <meta property="og:site_name" content="Afterword" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Afterword · Spoiler-free TV recaps" />
+    <meta property="og:description" content="Recaps of any TV show, up to the exact episode you're on." />
+    <meta property="og:image" content="/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="apple-mobile-web-app-title" content="Afterword" />
     <title>Afterword · TV recaps</title>
   </head>
   <body>
+    <noscript>
+      <div style="max-width:520px;margin:15vh auto;padding:0 24px;font-family:system-ui,sans-serif;text-align:center;color:#f4f4f6">
+        <h1 style="font-size:24px">Afterword needs JavaScript</h1>
+        <p style="color:#a1a1aa;line-height:1.6">Turn on JavaScript in your browser settings, then reload this page.</p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

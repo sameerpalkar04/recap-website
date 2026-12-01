@@ -87,6 +87,18 @@ async function migrate() {
           CREATE UNIQUE INDEX IF NOT EXISTS app_users_email_key ON app_users (lower(email));
         END IF;
       END $$;
+
+      -- v4: the last episode each user has watched, per show.
+      CREATE TABLE IF NOT EXISTS watch_progress (
+        user_id TEXT NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+        tmdb_id INTEGER NOT NULL,
+        show_name VARCHAR(120) NOT NULL DEFAULT '',
+        season_no INTEGER NOT NULL CHECK (season_no > 0),
+        episode_no INTEGER NOT NULL CHECK (episode_no > 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, tmdb_id)
+      );
+      CREATE INDEX IF NOT EXISTS watch_progress_user_idx ON watch_progress (user_id, updated_at DESC);
     `);
     ready = true;
   } finally {
@@ -261,6 +273,46 @@ export async function getSharedRecap(recapId) {
   if (!result.rows[0]) return null;
   const firstName = String(result.rows[0].owner_name || '').trim().split(/\s+/)[0];
   return { ...recapRow(result.rows[0]), sharedBy: firstName || null };
+}
+
+function progressRow(row) {
+  return { tmdbId: row.tmdb_id, show: row.show_name, season: row.season_no, episode: row.episode_no, updatedAt: new Date(row.updated_at).toISOString() };
+}
+
+const PROGRESS_COLUMNS = 'tmdb_id, show_name, season_no, episode_no, updated_at';
+
+export async function listWatchProgress(userId, limit = 50) {
+  const result = await getPool().query(`
+    SELECT ${PROGRESS_COLUMNS} FROM watch_progress WHERE user_id = $1 ORDER BY updated_at DESC LIMIT $2
+  `, [userId, Math.min(100, Math.max(1, Number(limit) || 50))]);
+  return result.rows.map(progressRow);
+}
+
+export async function getWatchProgress(userId, tmdbId) {
+  const result = await getPool().query(`SELECT ${PROGRESS_COLUMNS} FROM watch_progress WHERE user_id = $1 AND tmdb_id = $2`, [userId, tmdbId]);
+  return result.rows[0] ? progressRow(result.rows[0]) : null;
+}
+
+/**
+ * Records the last episode a user watched. With advanceOnly (used after a recap), an earlier
+ * episode never replaces a later one, so recapping an old stretch doesn't move you backwards.
+ */
+export async function setWatchProgress(userId, { tmdbId, show, season, episode }, { advanceOnly = false } = {}) {
+  const result = await getPool().query(`
+    INSERT INTO watch_progress (user_id, tmdb_id, show_name, season_no, episode_no)
+    VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (user_id, tmdb_id) DO UPDATE SET
+      show_name = COALESCE(NULLIF(EXCLUDED.show_name, ''), watch_progress.show_name),
+      season_no = EXCLUDED.season_no, episode_no = EXCLUDED.episode_no, updated_at = NOW()
+    ${advanceOnly ? 'WHERE (EXCLUDED.season_no, EXCLUDED.episode_no) > (watch_progress.season_no, watch_progress.episode_no)' : ''}
+    RETURNING ${PROGRESS_COLUMNS}
+  `, [userId, tmdbId, String(show || '').slice(0, 120), season, episode]);
+  return result.rows[0] ? progressRow(result.rows[0]) : getWatchProgress(userId, tmdbId);
+}
+
+export async function deleteWatchProgress(userId, tmdbId) {
+  const result = await getPool().query('DELETE FROM watch_progress WHERE user_id = $1 AND tmdb_id = $2', [userId, tmdbId]);
+  return result.rowCount > 0;
 }
 
 export async function deleteUser(userId) {

@@ -70,6 +70,27 @@ export function generateRecap({ tmdbId, show, to, from, length }: GenerateReques
   });
 }
 
+export function askQuestion({ tmdbId, show, to, question }: { tmdbId: number; show: string; to: { season: number; episode: number }; question: string }): Promise<{ answer: string; cached: boolean }> {
+  return request('/api/recaps/ask', {
+    method: 'POST',
+    body: JSON.stringify({ tmdb_id: tmdbId, show, season_no: to.season, episode_no: to.episode, question }),
+  });
+}
+
+export interface UsageBucket { used: number; limit: number; remaining: number; /** seconds */ resetsIn: number }
+export interface RecapUsage {
+  burst: UsageBucket;
+  daily: UsageBucket;
+  global?: UsageBucket;
+  /** Guests only: free recaps before signing in. */
+  guest: { used: number; limit: number; remaining: number } | null;
+  signedIn: boolean;
+}
+
+export function getRecapUsage(): Promise<RecapUsage> {
+  return request('/api/recaps/usage');
+}
+
 export async function getSavedRecaps(): Promise<Recap[]> {
   return (await request<{ recaps: Recap[] }>('/api/recaps/history')).recaps;
 }

@@ -1,9 +1,10 @@
 import { GoogleGenAI } from '@google/genai';
+import { describeProviderError, publicError } from './providerErrors.js';
 
 /**
- * Natural narration with Gemini's prebuilt TTS voices. Gender picks the voice;
- * accent is steered with a style instruction (Gemini TTS follows natural
- * language direction for accent, pace and tone).
+ * Natural narration with Gemini's prebuilt TTS voices. Gender picks the voice. The voice model can't
+ * be given accent or style directions (see below), so `accent` only affects the browser-voice
+ * fallback and the cache key.
  */
 
 export const TTS_MODEL = () => process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts';
@@ -15,9 +16,9 @@ export const TTS_VOICES = {
 };
 
 export const TTS_ACCENTS = {
-  us: 'a natural General American accent',
-  gb: 'a natural Southern British (Received Pronunciation) accent',
-  au: 'a natural Australian accent',
+  us: 'an American accent',
+  gb: 'a British accent',
+  au: 'an Australian accent',
 };
 
 const TIMEOUT_MS = 45_000;
@@ -41,14 +42,11 @@ export function ttsEnabled() {
   return Boolean(process.env.GEMINI_API_KEY) && process.env.TTS_PROVIDER !== 'off';
 }
 
-export function buildTtsPrompt(text, accent) {
-  return [
-    `Read the following TV recap aloud as a warm, engaging audiobook narrator with ${TTS_ACCENTS[accent] ?? TTS_ACCENTS.us}.`,
-    'Use a relaxed, conversational pace with natural pauses between sentences. Pronounce character and actor names carefully.',
-    'Read only the text after the colon, exactly as written:',
-    text,
-  ].join(' ');
-}
+/*
+ * Only the recap text is sent to the voice model. It reads everything it is given aloud, so style or
+ * accent directions in the text get spoken, and it rejects a separate system instruction
+ * ("Developer instruction is not enabled for this model"). The voice itself sets the sound.
+ */
 
 /** Wraps raw 16-bit little-endian PCM in a WAV container so browsers can play it. */
 export function pcmToWav(pcm, { sampleRate = 24_000, channels = 1, bitsPerSample = 16 } = {}) {
@@ -92,7 +90,7 @@ export async function synthesizeSpeech({ text, gender, accent }) {
     const response = await Promise.race([
       ai.models.generateContent({
         model: TTS_MODEL(),
-        contents: [{ role: 'user', parts: [{ text: buildTtsPrompt(text, accent) }] }],
+        contents: [{ role: 'user', parts: [{ text }] }], // the recap only, nothing else
         config: {
           responseModalities: ['AUDIO'],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice.name } } },
@@ -109,10 +107,8 @@ export async function synthesizeSpeech({ text, gender, accent }) {
     return { audio: pcmToWav(audio, { sampleRate: sampleRateOf(mimeType) }), mimeType: 'audio/wav' };
   } catch (error) {
     if (error.status === 504) throw error;
-    console.error(`Gemini TTS failed (${error.status ?? 'error'}):`, String(error.message).slice(0, 300));
-    const friendly = new Error('AI narration is unavailable right now.');
-    friendly.status = 502;
-    throw friendly;
+    console.error(`Gemini TTS failed: ${describeProviderError(error)}`);
+    throw publicError('AI narration is unavailable right now.', 502);
   } finally {
     clearTimeout(timer);
   }

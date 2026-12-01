@@ -167,6 +167,41 @@ export async function saveCachedRecap(recap) {
   return recap;
 }
 
+/**
+ * Gives back one use of an allowance, e.g. when the model call it paid for failed, so an outage
+ * doesn't lock people out. Never goes below zero and keeps the window's expiry.
+ */
+/** How much of an allowance has been used, without using any. */
+export async function peekGenerationAllowance(identity) {
+  if (redis?.isReady) {
+    try {
+      const key = `rate:recap:${identity}`;
+      const [count, ttl] = await Promise.all([redis.get(key), redis.ttl(key)]);
+      return { used: Math.max(0, Number(count) || 0), resetsIn: ttl > 0 ? ttl : 0 };
+    } catch (error) {
+      console.error('Redis rate limit read failed:', error.message);
+    }
+  }
+  const current = localRateLimits.get(identity);
+  if (!current || current.expiresAt <= Date.now()) return { used: 0, resetsIn: 0 };
+  return { used: current.count, resetsIn: Math.ceil((current.expiresAt - Date.now()) / 1000) };
+}
+
+export async function refundGenerationAllowance(identity) {
+  if (redis?.isReady) {
+    try {
+      const key = `rate:recap:${identity}`;
+      const count = await redis.decr(key);
+      if (count < 0) await redis.incr(key); // back to zero, keeping the window's expiry
+      return;
+    } catch (error) {
+      console.error('Redis rate limit refund failed:', error.message);
+    }
+  }
+  const current = localRateLimits.get(identity);
+  if (current && current.count > 0) current.count -= 1;
+}
+
 export async function consumeGenerationAllowance(identity, limit = Number(process.env.RECAP_RATE_LIMIT) || 5, windowSeconds = 600) {
   if (redis?.isReady) {
     try {

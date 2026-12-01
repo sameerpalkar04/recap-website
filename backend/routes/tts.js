@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import express from 'express';
-import { cacheGet, cacheSet, consumeGenerationAllowance } from '../cache/recapCache.js';
+import { cacheGet, cacheSet, consumeGenerationAllowance, refundGenerationAllowance } from '../cache/recapCache.js';
 import { synthesizeSpeech, TTS_ACCENTS, TTS_MAX_CHARS, TTS_MODEL, TTS_VOICES, ttsEnabled } from '../providers/geminiTtsProvider.js';
 import { getSessionUser } from './auth.js';
 
@@ -28,7 +28,7 @@ export function parseTtsRequest(body = {}) {
 }
 
 function cacheKey({ text, gender, accent }) {
-  return `tts:${createHash('sha256').update(`v1:${TTS_MODEL()}:${TTS_VOICES[gender].name}:${accent}:${text}`).digest('hex')}`;
+  return `tts:${createHash('sha256').update(`v4:${TTS_MODEL()}:${TTS_VOICES[gender].name}:${accent}:${text}`).digest('hex')}`;
 }
 
 router.get('/config', (_req, res) => {
@@ -58,7 +58,15 @@ router.post('/', async (req, res, next) => {
         res.setHeader('retry-after', String(allowance.retryAfter));
         return res.status(429).json({ error: 'Narration limit reached. Try again shortly.' });
       }
-      const { audio, mimeType } = await synthesizeSpeech(request);
+      const identity = `tts:${user ? `user:${user.id}` : `ip:${req.ip}`}`;
+      let audio;
+      let mimeType;
+      try {
+        ({ audio, mimeType } = await synthesizeSpeech(request));
+      } catch (error) {
+        await refundGenerationAllowance(identity).catch(() => undefined); // failed clips don't count
+        throw error;
+      }
       entry = { mimeType, data: audio.toString('base64') };
       if (audio.length <= MAX_CACHED_BYTES) {
         await cacheSet(key, entry, AUDIO_TTL_SECONDS, { localFallback: false });

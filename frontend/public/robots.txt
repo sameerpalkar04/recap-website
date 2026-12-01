@@ -1,0 +1,9 @@
+# Public pages can be indexed; personal pages and the API cannot.
+User-agent: *
+Disallow: /api/
+Disallow: /recaps
+Disallow: /settings
+Disallow: /login
+Disallow: /signup
+Disallow: /auth/
+Disallow: /r/

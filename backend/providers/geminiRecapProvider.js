@@ -1,15 +1,130 @@
 import { GoogleGenAI } from '@google/genai';
+import { describeProviderError, providerHint, publicError } from './providerErrors.js';
+import { backupGenerate, backupProvider } from './backupProvider.js';
 
 const GEMINI_TIMEOUT_MS = 90_000;
 let client = null;
 let clientKey = '';
 
 export const RECAP_MODEL = () => process.env.GEMINI_MODEL || 'gemini-3.6-flash';
+/**
+ * How long the model "thinks" before answering. Recaps only restate the supplied episode summaries,
+ * so low is enough; the model's own default can take over a minute. Options: minimal, low, medium, high.
+ */
+export const THINKING_LEVEL = () => (process.env.GEMINI_THINKING_LEVEL || 'low').toLowerCase();
 
-function getClient() {
+/**
+ * One text request to Gemini with the standard generateContent call (the same one narration uses).
+ * Times out and cancels the request after `timeoutMs`. Returns the model's text.
+ */
+export async function generateText(prompt, { json = false, timeoutMs = GEMINI_TIMEOUT_MS, label = 'request', model = RECAP_MODEL() } = {}) {
+  const ai = getClient();
+  const controller = new AbortController();
+  const startedAt = Date.now();
+  try {
+    let text;
+    if (process.env.GEMINI_API_STYLE === 'generate') {
+      // The classic generateContent call.
+      const response = await withTimeout(ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          thinkingConfig: { thinkingLevel: THINKING_LEVEL().toUpperCase() },
+          ...(json ? { responseMimeType: 'application/json' } : {}),
+          abortSignal: controller.signal,
+        },
+      }), timeoutMs);
+      text = response.text;
+    } else {
+      // The Interactions API, which Google recommends for current Gemini models (default).
+      const result = await withTimeout(ai.interactions.create({
+        model,
+        input: prompt,
+        generation_config: { thinking_level: THINKING_LEVEL() },
+      }, {
+        // The app retries and switches models itself; the library's own retries re-send a used-up request.
+        retries: { strategy: 'none' },
+        timeout_ms: timeoutMs,
+        fetch_options: { signal: controller.signal },
+      }), timeoutMs);
+      text = result.output_text;
+    }
+    console.info(`Gemini ${label} took ${((Date.now() - startedAt) / 1000).toFixed(1)}s (${model}, thinking ${THINKING_LEVEL()})`);
+    return (text ?? '').trim();
+  } catch (error) {
+    if (error.status === 504) console.error(`Gemini ${label} timed out after ${Math.round(timeoutMs / 1000)}s.`);
+    throw error;
+  } finally {
+    controller.abort(); // stops the request if it's still running after a timeout
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Google is busy or rate limiting: worth waiting a moment and trying again. */
+/** Out of the model's daily quota: retrying the same model today is pointless. */
+export const isDailyQuotaError = (error) => /per day|PerDay|daily/i.test(String(error?.message)) && Number(error?.status ?? error?.statusCode) === 429;
+export const isBusyError = (error) => [429, 503].includes(Number(error?.status ?? error?.statusCode)) || /high demand|overloaded|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(String(error?.message));
+
+/** The Gemini models to try in order: GEMINI_MODEL, then GEMINI_FALLBACK_MODELS (or GEMINI_FALLBACK_MODEL), comma-separated. */
+export function geminiModelChain() {
+  const extra = (process.env.GEMINI_FALLBACK_MODELS || process.env.GEMINI_FALLBACK_MODEL || '').split(',').map((name) => name.trim()).filter(Boolean);
+  return [...new Set([RECAP_MODEL(), ...extra])];
+}
+
+/** The key itself was rejected: no other model on the same service will work either. */
+const isKeyError = (error) => [401, 403].includes(Number(error?.status ?? error?.statusCode)) || /API_KEY_INVALID|API key not valid|API key expired/i.test(String(error?.message));
+
+/**
+ * Writes text with whatever is available, in order:
+ *   1. each Gemini model in geminiModelChain() (one quick retry when a model is just busy)
+ *   2. the backup service (Groq or xAI) if a key is configured
+ * Moves on when a model is busy, out of quota, not responding, or (for the backup) when Gemini's key fails.
+ * A clear problem with the request itself stops straight away.
+ */
+export async function generateTextWithRetry(prompt, options = {}) {
+  const backup = backupProvider();
+  const models = process.env.GEMINI_API_KEY ? geminiModelChain() : [];
+  let lastError = models.length ? null : Object.assign(new Error('GEMINI_API_KEY is not configured'), { status: 503, code: 'MISSING_GEMINI_API_KEY' });
+
+  geminiLoop:
+  for (const [index, model] of models.entries()) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      try {
+        return await generateText(prompt, { ...options, model, timeoutMs: backup ? Math.min(options.timeoutMs ?? GEMINI_TIMEOUT_MS, 60_000) : options.timeoutMs });
+      } catch (error) {
+        lastError = error;
+        const next = models[index + 1] ?? (backup ? `${backup.name} (${backup.model})` : null);
+        if (isKeyError(error)) { console.warn(`Gemini key rejected${backup ? `; using ${backup.name}` : ''}.`); break geminiLoop; }
+        const busy = isBusyError(error) && !isDailyQuotaError(error);
+        const status = Number(error.status ?? error.statusCode);
+        // Busy, out of quota, not responding, a server error, or a connection problem (no status).
+        const movable = isBusyError(error) || !status || status === 504 || status >= 500;
+        if (!movable) throw error; // e.g. a bad request: another model won't fix it
+        if (busy && attempt === 1 && !next) { console.warn(`Gemini ${model} busy; retrying once.`); await sleep(2000); continue; }
+        console.warn(`Gemini ${model} unavailable (${describeProviderError(error).slice(0, 160)})${next ? `; trying ${next}` : ''}.`);
+        break;
+      }
+    }
+  }
+
+  if (backup) {
+    try {
+      return await backupGenerate(prompt, { json: options.json, label: options.label });
+    } catch (error) {
+      console.error(`Backup AI failed: ${describeProviderError(error)}`);
+      // Report the backup's problem only if Gemini wasn't the clearer cause.
+      if (!lastError) lastError = error;
+      else if (isBusyError(error)) lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+export function getClient() {
   if (!process.env.GEMINI_API_KEY) {
     const error = new Error('GEMINI_API_KEY is not configured');
     error.status = 503;
+    error.code = 'MISSING_GEMINI_API_KEY';
     throw error;
   }
   if (!client || clientKey !== process.env.GEMINI_API_KEY) {
@@ -25,7 +140,7 @@ const LENGTHS = {
   detailed: { full: '12–15', partial: 'up to 15', words: '15–25' },
 };
 
-function withTimeout(promise, ms) {
+export function withTimeout(promise, ms) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
@@ -155,15 +270,44 @@ export function storyToText(story) {
 }
 
 /** Turns provider errors into messages that are safe and useful for users. */
-function providerError(error) {
-  if (error.status === 504 || error.status === 503) return error;
-  const status = typeof error.status === 'number' ? error.status : 502;
-  console.error(`Gemini request failed (${status}):`, String(error.message).slice(0, 300));
-  const friendly = new Error(status === 429
-    ? 'The recap service is busy right now. Please try again in a minute.'
-    : 'The recap service is unavailable right now. Please try again later.');
-  friendly.status = status === 429 ? 503 : 502;
-  return friendly;
+export function providerError(error) {
+  if (error.status === 504) { error.expose = true; return error; }
+  if (error.code === 'MISSING_GEMINI_API_KEY') {
+    console.error('Gemini request skipped: GEMINI_API_KEY is not set in backend/.env.');
+    return publicError('Recaps are temporarily unavailable. Please try again later.', 503);
+  }
+  const hint = providerHint(error);
+  console.error(`Gemini request failed: ${describeProviderError(error)}${hint ? ` | ${hint}` : ''}`);
+  return isBusyError(error)
+    ? publicError('The AI service is very busy right now. Please try again in a minute.', 503)
+    : publicError('Recaps are temporarily unavailable. Please try again later.', 502);
+}
+
+/**
+ * Checks at startup that the API key works and the model exists, so a bad setup shows up in the log
+ * straight away instead of as a vague error the first time someone makes a recap. Never throws.
+ */
+export async function checkGeminiSetup() {
+  if (process.env.RECAP_PROVIDER === 'mock') { console.info('Gemini check skipped: RECAP_PROVIDER=mock (test recaps).'); return; }
+  if (!process.env.GEMINI_API_KEY) { console.warn('Gemini check: GEMINI_API_KEY is not set; recaps and answers will fail.'); return; }
+  try {
+    await withTimeout(getClient().models.get({ model: RECAP_MODEL() }), 10_000);
+    console.info(`Gemini check: model "${RECAP_MODEL()}" is available.`);
+    if (!process.env.GEMINI_FALLBACK_MODEL && !process.env.GEMINI_FALLBACK_MODELS) {
+      // Suggest backup models for when the main one is overloaded.
+      const names = [];
+      const pager = await withTimeout(getClient().models.list({ config: { pageSize: 100 } }), 10_000);
+      for await (const model of pager) {
+        const name = String(model.name ?? '').replace(/^models\//, '');
+        if (/flash/i.test(name) && !/tts|image|audio|live|embedding|preview-tts/i.test(name) && name !== RECAP_MODEL()) names.push(name);
+        if (names.length >= 8) break;
+      }
+      if (names.length) console.info(`Gemini tip: no GEMINI_FALLBACK_MODELS set. Other text models this key can use: ${names.join(', ')}`);
+    }
+  } catch (error) {
+    const hint = providerHint(error);
+    console.error(`Gemini check FAILED for model "${RECAP_MODEL()}": ${describeProviderError(error)}${hint ? ` | ${hint}` : ''}`);
+  }
 }
 
 export async function generateEpisodeRecap(options) {
@@ -171,23 +315,14 @@ export async function generateEpisodeRecap(options) {
     const { generateMockRecap } = await import('./mockRecapProvider.js');
     return generateMockRecap(options);
   }
-  const ai = getClient();
   const prompt = buildPrompt(options);
-  let lastError;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const result = await withTimeout(ai.interactions.create({ model: RECAP_MODEL(), input: prompt }), GEMINI_TIMEOUT_MS);
-      const output = result.output_text?.trim();
-      if (!output) throw new Error('Gemini returned an empty recap');
-      const story = parseStory(output, options);
-      // If the model ignored the JSON format, keep its text rather than failing.
-      return story ? { story, summary: storyToText(story) } : { story: null, summary: output };
-    } catch (error) {
-      lastError = error;
-      // Retry once on transient provider failures, never on timeouts or bad requests.
-      const status = error.status ?? error.code;
-      if (status === 504 || (typeof status === 'number' && status >= 400 && status < 500 && status !== 429)) break;
-    }
+  try {
+    const output = await generateTextWithRetry(prompt, { json: true, label: `recap (${options.episodes?.length ?? 0} episodes)` });
+    if (!output) throw new Error('Gemini returned an empty recap');
+    const story = parseStory(output, options);
+    // If the model ignored the JSON format, keep its text rather than failing.
+    return story ? { story, summary: storyToText(story) } : { story: null, summary: output };
+  } catch (error) {
+    throw providerError(error);
   }
-  throw providerError(lastError);
 }

@@ -34,6 +34,15 @@ export function getPopularShows(page = 1) {
   return remember(`tmdb:popular:${page}`, 30 * MINUTE, () => get('/tv/popular', { page }));
 }
 
+export function getTopRatedShows(page = 1) {
+  return remember(`tmdb:top-rated:${page}`, 6 * 60 * MINUTE, () => get('/tv/top_rated', { page }));
+}
+
+/** The shows the most people have rated: a good list of well-known shows to fuzzy-match against. */
+export function getMostRatedShows(page = 1) {
+  return remember(`tmdb:most-rated:${page}`, 24 * 60 * MINUTE, () => get('/discover/tv', { page, sort_by: 'vote_count.desc' }));
+}
+
 export function getTrendingShows() {
   return remember('tmdb:trending', 30 * MINUTE, () => get('/trending/tv/week'));
 }

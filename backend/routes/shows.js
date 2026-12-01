@@ -1,5 +1,6 @@
 import express from 'express';
-import { getPopularShows, getSeasonEpisodes, getShowCast, getShowDetails, getTrendingShows, searchShows } from '../integrations/tmdbClient.js';
+import { getPopularShows, getSeasonEpisodes, getShowCast, getShowDetails, getTrendingShows } from '../integrations/tmdbClient.js';
+import { cachedFuzzySearch } from '../services/showSearch.js';
 
 const router = express.Router();
 
@@ -37,7 +38,7 @@ router.get('/search', async (req, res, next) => {
   if (!query || query.length > 120) return res.status(400).json({ error: 'q is required and must be 120 characters or fewer' });
   if (!page) return res.status(400).json({ error: 'page must be an integer between 1 and 500' });
   try {
-    res.json(await searchShows(query, page));
+    res.json(await cachedFuzzySearch(query, page));
   } catch (error) {
     next(error);
   }

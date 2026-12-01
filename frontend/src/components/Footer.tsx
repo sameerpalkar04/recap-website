@@ -11,6 +11,8 @@ export default function Footer() {
           <Link to="/shows">Browse</Link>
           <Link to="/developers">Developer guide</Link>
           <Link to="/settings">Settings</Link>
+          <Link to="/privacy">Privacy</Link>
+          <Link to="/terms">Terms</Link>
         </nav>
         <p className="footer-legal">
           © {new Date().getFullYear()} Afterword · Data from TMDB and TVmaze. This product uses the TMDB API but is not endorsed or certified by TMDB.

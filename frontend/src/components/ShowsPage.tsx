@@ -4,9 +4,23 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Search, X } from 'lucide-react';
 import ShowCard from './ShowCard';
 import ShowAutocomplete from './ShowAutocomplete';
-import { fetchPopularShowPage, searchShows, showPath } from '../api/tmdb';
+import { fetchPopularShowPage, peekPopularShowPage, searchShows, showPath } from '../api/tmdb';
 import type { TVShow } from '../api/tmdb';
-import { EmptyState, Loader, Notice, PageHeader } from './ui';
+import { EmptyState, Notice, PageHeader, usePageTitle } from './ui';
+
+/** Placeholder grid the same shape as the results, so the page doesn't jump when they arrive. */
+function ShowGridSkeleton() {
+  return (
+    <div className="show-grid" aria-busy="true" aria-label="Loading shows">
+      {Array.from({ length: 12 }, (_, index) => (
+        <div key={index} style={{ display: 'grid', gap: 10 }}>
+          <div className="skeleton" style={{ aspectRatio: '2 / 3', borderRadius: 12 }} />
+          <div className="skeleton" style={{ height: 14, width: '70%' }} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function ShowsPage() {
   const navigate = useNavigate();
@@ -14,8 +28,13 @@ export default function ShowsPage() {
   const activeQuery = searchParams.get('q')?.trim() ?? '';
   const page = Math.max(1, Number(searchParams.get('page')) || 1);
   const [query, setQuery] = useState(activeQuery);
-  const [data, setData] = useState<{ key: string; shows: TVShow[]; totalPages: number; error: string } | null>(null);
   const key = `${activeQuery}|${page}`;
+  usePageTitle(activeQuery ? `“${activeQuery}”` : 'Browse shows');
+  const [data, setData] = useState<{ key: string; shows: TVShow[]; totalPages: number; error: string } | null>(() => {
+    // Coming back to Browse: show the cached list straight away.
+    const cached = activeQuery ? undefined : peekPopularShowPage(page);
+    return cached ? { key, shows: cached.results, totalPages: Math.min(cached.total_pages || 1, 500), error: '' } : null;
+  });
 
   useEffect(() => { setQuery(activeQuery); }, [activeQuery]);
 
@@ -63,7 +82,7 @@ export default function ShowsPage() {
         <button type="submit" className="button button-primary">Search</button>
       </form>
 
-      {loading ? <Loader label="Loading shows" /> : data?.error ? <Notice>{data.error}</Notice> : data && data.shows.length ? (
+      {loading ? <ShowGridSkeleton /> : data?.error ? <Notice>{data.error}</Notice> : data && data.shows.length ? (
         <>
           <div className="show-grid">
             {data.shows.map((show) => <ShowCard key={show.id} show={show} />)}

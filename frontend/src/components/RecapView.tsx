@@ -4,6 +4,7 @@ import type { Recap } from '../api/recaps';
 import { LENGTH_LABELS, recapAsText, setRecapShared, shareUrl } from '../api/recaps';
 import type { ShowDetails } from '../api/tmdb';
 import SeasonRecap from './SeasonRecap';
+import AskBox from './AskBox';
 import StoryMode from './StoryMode';
 import StoryTimeline from './StoryTimeline';
 import { useStoryMedia } from './storyMedia';
@@ -129,6 +130,8 @@ export default function RecapView({ recap, show, canShare = false, onChange, sav
       {recap.story
         ? <StoryTimeline story={recap.story} media={media} />
         : <SeasonRecap text={recap.summary} toSeason={recap.seasonNo} toEpisode={recap.episodeNo} fromSeason={recap.fromSeason} fromEpisode={recap.fromEpisode} />}
+
+      <AskBox recap={recap} />
 
       {storyOpen && recap.story && <StoryMode recap={recap} show={show} media={media} onClose={() => setStoryOpen(false)} />}
     </article>

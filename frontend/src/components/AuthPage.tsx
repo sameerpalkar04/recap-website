@@ -5,6 +5,7 @@ import { Check, ChevronLeft } from 'lucide-react';
 import type { TVShow } from '../api/tmdb';
 import { fetchPopularShows, fetchTrendingShows, getPosterUrl } from '../api/tmdb';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 import { Notice, Spinner } from './ui';
 
 interface AuthConfig { google: boolean; email: boolean; database: boolean; missing: string[] }
@@ -48,6 +49,7 @@ export default function AuthPage({ mode: initialMode }: { mode: Mode }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { user, status, refresh } = useAuth();
+  const toast = useToast();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [name, setName] = useState('');
@@ -59,7 +61,7 @@ export default function AuthPage({ mode: initialMode }: { mode: Mode }) {
   const [shake, setShake] = useState(0);
   const isSignup = mode === 'signup';
   const next = params.get('next') || '';
-  const destination = next.startsWith('/') && !next.startsWith('//') ? next : '/recaps';
+  const destination = next.startsWith('/') && !next.startsWith('//') ? next : '/';
   const oauthError = params.get('error');
 
   useEffect(() => { setMode(initialMode); }, [initialMode]);
@@ -110,6 +112,8 @@ export default function AuthPage({ mode: initialMode }: { mode: Mode }) {
         return;
       }
       await refresh();
+      const first = (data.user?.name || name || '').trim().split(' ')[0];
+      toast(isSignup ? `Welcome to Afterword${first ? `, ${first}` : ''}!` : `Welcome back${first ? `, ${first}` : ''}! You’re signed in.`);
       navigate(destination, { replace: true });
     } catch {
       setErrors({ form: 'No connection. Try again.' });
@@ -188,6 +192,9 @@ export default function AuthPage({ mode: initialMode }: { mode: Mode }) {
               <button type="button" className="text-button" onClick={switchMode}>{isSignup ? 'Sign in' : 'Create one'}</button>
             </p>
             <Link to="/shows" className="auth-guest">Continue as guest</Link>
+            {isSignup && (
+              <p className="auth-legal">By creating an account you agree to the <Link to="/terms">terms</Link> and <Link to="/privacy">privacy policy</Link>.</p>
+            )}
           </div>
         </div>
       </section>

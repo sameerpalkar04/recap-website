@@ -1,1 +1,14 @@
-{"name":"recap-website","private":true,"workspaces":["backend","frontend"],"scripts":{"dev":"npm run dev --workspace=backend & npm run dev --workspace=frontend","install:all":"npm install --workspaces"}}
+{
+  "name": "recap-website",
+  "private": true,
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "start": "bash scripts/start.sh",
+    "stop": "docker compose -f docker-compose.yml -f docker-compose.dev.yml stop postgres redis",
+    "dev": "npm run dev --workspace=backend & npm run dev --workspace=frontend",
+    "install:all": "npm install --workspaces"
+  }
+}

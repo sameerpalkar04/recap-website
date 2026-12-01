@@ -3,11 +3,13 @@ import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Check } from 'lucide-react';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 import type { ThemePreference } from '../theme';
 import { useTheme } from '../theme';
 import type { NarrationSettings, VoiceGender } from './narration';
 import { loadSettings, NARRATION_RATES, saveNarrationSettings, VOICE_LABELS } from './narration';
 import { Notice, Spinner } from './ui';
+import UsageMeter from './UsageMeter';
 
 type Section = 'appearance' | 'narration' | 'password';
 
@@ -116,6 +118,7 @@ function DangerZone() {
 export default function SettingsPage() {
   const navigate = useNavigate();
   const { user, refresh, signOut } = useAuth();
+  const toast = useToast();
   const { preference, setPreference } = useTheme();
   const [narration, setNarration] = useState<NarrationSettings>(loadSettings);
   const [saved, setSaved] = useState<Section | null>(null);
@@ -212,6 +215,16 @@ export default function SettingsPage() {
           </div>
         </section>
 
+        <section className="settings-section" aria-labelledby="usage-heading">
+          <div className="settings-section-head">
+            <div>
+              <h2 id="usage-heading">Recap usage</h2>
+              <p>New recaps are written by AI, so there’s a daily allowance.</p>
+            </div>
+          </div>
+          <UsageMeter />
+        </section>
+
         <section className="settings-section" aria-labelledby="account-heading">
           <div className="settings-section-head">
             <h2 id="account-heading">Account</h2>
@@ -228,7 +241,7 @@ export default function SettingsPage() {
                 <button type="button" className="button button-secondary button-sm" onClick={() => setChangingPassword((value) => !value)} aria-expanded={changingPassword}>
                   {methods?.password ? 'Change password' : 'Set a password'}
                 </button>
-                <button type="button" className="button button-secondary button-sm" onClick={async () => { navigate('/'); await signOut(); }}>Sign out</button>
+                <button type="button" className="button button-secondary button-sm" onClick={async () => { navigate('/'); await signOut(); toast('You’ve signed out. See you soon!'); }}>Sign out</button>
               </div>
               {changingPassword && (
                 <PasswordForm

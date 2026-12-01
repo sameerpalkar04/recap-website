@@ -24,13 +24,13 @@ function useShowPosters(recaps: Recap[]) {
 
 function LibrarySkeleton() {
   return (
-    <ul className="library" aria-busy="true" aria-label="Loading recaps">
-      {[0, 1, 2].map((row) => (
-        <li className="library-row" key={row}>
-          <div className="skeleton" style={{ width: 40, aspectRatio: '2 / 3' }} />
-          <div className="library-main" style={{ gap: 8 }}>
-            <div className="skeleton" style={{ height: 14, width: '30%' }} />
-            <div className="skeleton" style={{ height: 12, width: '20%' }} />
+    <ul className="library-grid" aria-busy="true" aria-label="Loading recaps">
+      {[0, 1, 2, 3].map((card) => (
+        <li className="library-card" key={card}>
+          <div className="skeleton library-card-poster" />
+          <div className="library-card-body" style={{ gap: 8 }}>
+            <div className="skeleton" style={{ height: 14, width: '70%' }} />
+            <div className="skeleton" style={{ height: 12, width: '50%' }} />
           </div>
         </li>
       ))}
@@ -113,7 +113,7 @@ export default function MyRecapsPage() {
   const count = recaps?.length ?? 0;
 
   return (
-    <div className="container container-narrow page">
+    <div className="container page">
       <div className="library-head">
         <div>
           <h1>My recaps</h1>
@@ -139,30 +139,36 @@ export default function MyRecapsPage() {
       {recaps && count > 0 && visible.length === 0 && <p className="muted">No recaps match “{filter}”.</p>}
 
       {visible.length > 0 && (
-        <ul className="library">
+        <ul className="library-grid">
           {visible.map((recap) => {
             const show = recap.tmdbId ? shows[recap.tmdbId] : undefined;
             return (
-              <li className="library-row" key={recap.id}>
-                <Poster src={getPosterUrl(show?.poster_path, 'w185')} alt="" />
-                <div className="library-main">
-                  <Link className="library-title" to={`/recaps/${recap.id}`}>{recap.show}</Link>
-                  <div className="library-meta">
-                    <span>{rangeLabel(recap)} · {LENGTH_LABELS[recap.length] ?? 'Standard'}</span>
-                    {recap.fromSeason && <span className="badge badge-accent">Catch-up</span>}
-                    {recap.shared && <span className="badge badge-success">Shared</span>}
+              <li className="library-card" key={recap.id}>
+                <Link className="library-card-link" to={`/recaps/${recap.id}`}>
+                  <Poster className="library-card-poster" src={getPosterUrl(show?.poster_path, 'w342')} alt="" />
+                  <span className="library-card-body">
+                    <span className="library-title">{recap.show}</span>
+                    <span className="library-meta">{rangeLabel(recap)} · {LENGTH_LABELS[recap.length] ?? 'Standard'}</span>
+                    {(recap.fromSeason || recap.shared) && (
+                      <span className="library-badges">
+                        {recap.fromSeason && <span className="badge badge-accent">Catch-up</span>}
+                        {recap.shared && <span className="badge badge-success">Shared</span>}
+                      </span>
+                    )}
+                  </span>
+                </Link>
+                <div className="library-card-foot">
+                  <span className="library-date">{formatDate(recap.generatedAt)}</span>
+                  <div className="library-actions">
+                    {recap.story && (
+                      <Link className="icon-button" to={`/recaps/${recap.id}?play=1`} aria-label={`Play ${recap.show} in story mode`} title="Play story">
+                        <Play size={16} style={{ marginLeft: 2 }} />
+                      </Link>
+                    )}
+                    <button type="button" className="icon-button icon-button-danger" aria-label={`Delete recap for ${recap.show}`} title="Delete" onClick={() => remove(recap)}>
+                      <Trash2 size={16} />
+                    </button>
                   </div>
-                </div>
-                <span className="library-date">{formatDate(recap.generatedAt)}</span>
-                <div className="library-actions">
-                  {recap.story && (
-                    <Link className="icon-button" to={`/recaps/${recap.id}?play=1`} aria-label={`Play ${recap.show} in story mode`}>
-                      <Play size={16} style={{ marginLeft: 2 }} />
-                    </Link>
-                  )}
-                  <button type="button" className="icon-button" aria-label={`Delete recap for ${recap.show}`} onClick={() => remove(recap)}>
-                    <Trash2 size={16} />
-                  </button>
                 </div>
               </li>
             );

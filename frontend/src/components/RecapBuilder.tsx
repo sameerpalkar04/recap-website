@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Bookmark, BookmarkCheck } from 'lucide-react';
 import type { EpisodeInfo, ShowDetails } from '../api/tmdb';
 import { fetchSeasonEpisodes } from '../api/tmdb';
 import type { RecapLength } from '../api/recaps';
 import { LENGTH_LABELS } from '../api/recaps';
+import type { WatchProgress } from '../api/progress';
 import { Spinner } from './ui';
 
 export interface RecapSelection {
@@ -17,6 +18,10 @@ interface Props {
   show: ShowDetails;
   loading: boolean;
   onSubmit: (selection: RecapSelection) => void;
+  /** Signed-in users: the last episode they told us they'd watched. */
+  progress?: WatchProgress | null;
+  /** Signed-in users: save the chosen "To" episode as where they're up to. */
+  onSaveProgress?: (position: { season: number; episode: number }) => Promise<void>;
 }
 
 type SeasonEpisodes = { season: number; episodes: EpisodeInfo[] };
@@ -50,12 +55,61 @@ function useAllEpisodes(show: ShowDetails) {
   return data?.id === show.id ? data.seasons : null;
 }
 
-export default function RecapBuilder({ show, loading, onSubmit }: Props) {
+interface PickerProps {
+  id: string;
+  name: string;
+  seasons: SeasonEpisodes[] | null;
+  value: string | null;
+  /** Which aired episode to select when the season changes: the first (for "From") or the last (for "To"). */
+  edge: 'first' | 'last';
+  onChange: (key: string) => void;
+}
+
+/** A season dropdown plus an episode dropdown for that season, so no list gets very long. */
+function EpisodePicker({ id, name, seasons, value, edge, onChange }: PickerProps) {
+  const current = value ? parseKey(value) : null;
+  const season = seasons?.find((s) => s.season === current?.season) ?? null;
+
+  function selectSeason(seasonNumber: number) {
+    const next = seasons?.find((s) => s.season === seasonNumber);
+    const airedEpisodes = next?.episodes.filter(hasAired) ?? [];
+    const episode = edge === 'first' ? airedEpisodes[0] : airedEpisodes.at(-1);
+    if (next && episode) onChange(keyOf(next.season, episode.episode_number));
+  }
+
+  return (
+    <div className="range-pair">
+      <select id={id} className="range-select range-season" aria-label={`${name} season`} value={current?.season ?? ''} disabled={!seasons} onChange={(event) => selectSeason(Number(event.target.value))}>
+        {!seasons
+          ? <option value="">Loading…</option>
+          : seasons.map((s) => (
+            <option key={s.season} value={s.season} disabled={!s.episodes.some(hasAired)}>
+              {s.season === 0 ? 'Specials' : `Season ${s.season}`}
+            </option>
+          ))}
+      </select>
+      <select id={`${id}-episode`} className="range-select range-episode" aria-label={`${name} episode`} value={value ?? ''} disabled={!season} onChange={(event) => onChange(event.target.value)}>
+        {!season
+          ? <option value="">Loading episodes…</option>
+          : season.episodes.map((episode) => (
+            <option key={episode.episode_number} value={keyOf(season.season, episode.episode_number)} disabled={!hasAired(episode)}>
+              {`E${episode.episode_number} · ${episode.name}${hasAired(episode) ? '' : ' (not aired)'}`}
+            </option>
+          ))}
+      </select>
+    </div>
+  );
+}
+
+export default function RecapBuilder({ show, loading, onSubmit, progress = null, onSaveProgress }: Props) {
   const seasons = useAllEpisodes(show);
   const saved = useMemo(() => readSaved(show.id), [show.id]);
-  const [from, setFrom] = useState<string | null>(saved?.from ?? null);
-  const [to, setTo] = useState<string | null>(saved?.to ?? null);
+  const progressKey = progress ? keyOf(progress.season, progress.episode) : null;
+  // Where you're up to wins over the last range you picked on this device.
+  const [from, setFrom] = useState<string | null>(progressKey ? null : saved?.from ?? null);
+  const [to, setTo] = useState<string | null>(progressKey ?? saved?.to ?? null);
   const [length, setLength] = useState<RecapLength>(saved?.length ?? 'standard');
+  const [savingProgress, setSavingProgress] = useState(false);
 
   // Ordered list of every aired episode, used for defaults, validation and counting.
   const aired = useMemo(() => (seasons ?? []).flatMap((s) => s.episodes.filter(hasAired).map((e) => keyOf(s.season, e.episode_number))), [seasons]);
@@ -71,6 +125,25 @@ export default function RecapBuilder({ show, loading, onSubmit }: Props) {
   const end = toKey ? parseKey(toKey) : null;
   const seasonSpan = start && end && !invalid ? end.season - start.season + 1 : 0;
 
+  // "Since last time": you've moved past your saved place, so offer to recap only the new stretch.
+  const progressIndex = progressKey ? aired.indexOf(progressKey) : -1;
+  const sinceKey = progressIndex >= 0 ? aired[progressIndex + 1] ?? null : null;
+  const sinceCount = sinceKey && toIndex > progressIndex ? toIndex - progressIndex : 0;
+  const sinceActive = Boolean(sinceKey) && fromKey === sinceKey;
+  const atProgress = Boolean(progressKey) && toKey === progressKey;
+  const progressLabel = progress && seasons
+    ? (() => {
+      const name = seasons.find((s) => s.season === progress.season)?.episodes.find((e) => e.episode_number === progress.episode)?.name;
+      return `S${progress.season} E${progress.episode}${name ? ` · ${name}` : ''}`;
+    })()
+    : null;
+
+  async function saveProgress() {
+    if (!end || !onSaveProgress || savingProgress) return;
+    setSavingProgress(true);
+    try { await onSaveProgress(end); } finally { setSavingProgress(false); }
+  }
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (loading || !start || !end || invalid) return;
@@ -80,18 +153,20 @@ export default function RecapBuilder({ show, loading, onSubmit }: Props) {
 
   if (!show.seasons.length) return <p className="muted">Episode information isn’t available for this show yet.</p>;
 
-  const options = (seasons ?? []).map((season) => (
-    <optgroup key={season.season} label={`Season ${season.season}`}>
-      {season.episodes.map((episode) => (
-        <option key={episode.episode_number} value={keyOf(season.season, episode.episode_number)} disabled={!hasAired(episode)}>
-          {`S${season.season} E${episode.episode_number} · ${episode.name}${hasAired(episode) ? '' : ' (not aired)'}`}
-        </option>
-      ))}
-    </optgroup>
-  ));
-
   return (
     <form className="range-form" onSubmit={handleSubmit} aria-label="Choose episodes to recap">
+      {progress && progressLabel && (
+        <div className="progress-banner" role="status">
+          <BookmarkCheck size={18} aria-hidden="true" />
+          <span>
+            {atProgress
+              ? <>You’re up to <strong>{progressLabel}</strong>. Watched more since? Pick your new episode under “To”.</>
+              : toIndex > progressIndex
+                ? <>Last time you were up to <strong>{progressLabel}</strong>.</>
+                : <>You’re up to <strong>{progressLabel}</strong>. This recap stops before that.</>}
+          </span>
+        </div>
+      )}
       <div className="range-fields">
         <div className="field range-field">
           <div className="field-head">
@@ -100,16 +175,19 @@ export default function RecapBuilder({ show, loading, onSubmit }: Props) {
               From the beginning
             </button>
           </div>
-          <select id="range-from" className="range-select" value={fromKey ?? ''} disabled={!seasons} onChange={(event) => setFrom(event.target.value)}>
-            {!seasons ? <option value="">Loading episodes…</option> : options}
-          </select>
+          <EpisodePicker id="range-from" name="From" seasons={seasons} value={fromKey} edge="first" onChange={setFrom} />
         </div>
         <span className="range-arrow" aria-hidden="true"><ArrowRight size={20} /></span>
         <div className="field range-field">
-          <div className="field-head"><label htmlFor="range-to">To (last episode you watched)</label></div>
-          <select id="range-to" className="range-select" value={toKey ?? ''} disabled={!seasons} onChange={(event) => setTo(event.target.value)}>
-            {!seasons ? <option value="">Loading episodes…</option> : options}
-          </select>
+          <div className="field-head">
+            <label htmlFor="range-to">To (last episode you watched)</label>
+            {onSaveProgress && end && !invalid && (
+              <button type="button" className="text-button range-reset" onClick={saveProgress} disabled={!seasons || atProgress || savingProgress} title="Remember this as the last episode you watched">
+                {atProgress ? <><BookmarkCheck size={14} aria-hidden="true" /> Your place</> : <><Bookmark size={14} aria-hidden="true" /> {savingProgress ? 'Saving…' : 'Save my place'}</>}
+              </button>
+            )}
+          </div>
+          <EpisodePicker id="range-to" name="To" seasons={seasons} value={toKey} edge="last" onChange={setTo} />
         </div>
       </div>
 
@@ -146,6 +224,12 @@ export default function RecapBuilder({ show, loading, onSubmit }: Props) {
               );
             })}
           </div>
+          {sinceKey && sinceCount > 0 && (
+            <label className="since-toggle">
+              <input type="checkbox" checked={sinceActive} onChange={(event) => setFrom(event.target.checked ? sinceKey : firstKey)} />
+              <span>Only what’s new since last time <span className="muted">({sinceCount} episode{sinceCount === 1 ? '' : 's'}, from S{parseKey(sinceKey).season} E{parseKey(sinceKey).episode})</span></span>
+            </label>
+          )}
           <p className="range-summary" aria-live="polite">
             {invalid
               ? <span className="field-hint error">“From” must come before “To”.</span>

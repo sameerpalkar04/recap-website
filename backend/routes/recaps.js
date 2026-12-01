@@ -1,7 +1,9 @@
 import express from 'express';
-import { cacheGet, cacheSet, consumeGenerationAllowance } from '../cache/recapCache.js';
-import { deleteUserRecap, getSharedRecap, getUserRecap, listUserRecaps, saveUserRecap, setRecapShared } from '../database/postgres.js';
+import { cacheGet, cacheSet, consumeGenerationAllowance, refundGenerationAllowance } from '../cache/recapCache.js';
+import { deleteUserRecap, getSharedRecap, getUserRecap, listUserRecaps, saveUserRecap, setRecapShared, setWatchProgress } from '../database/postgres.js';
 import { generateRecap, RECAP_LENGTHS } from '../services/recapService.js';
+import { askAboutShow, MAX_QUESTION_LENGTH } from '../services/askService.js';
+import { chargeRecap, recapUsage } from '../services/usageLimits.js';
 import { getSessionUser } from './auth.js';
 
 const router = express.Router();
@@ -50,6 +52,7 @@ const guestLimit = () => Math.max(0, Number(process.env.GUEST_RECAP_LIMIT ?? 1))
 const guestKey = (req) => `guest:recaps:${req.ip}`;
 
 router.post('/generate', async (req, res, next) => {
+  let refund = null; // set once a new recap has been counted against the limits
   try {
     const request = parseRecapRequest(req.body ?? {});
     const user = getSessionUser(req);
@@ -63,11 +66,10 @@ router.post('/generate', async (req, res, next) => {
     const result = await generateRecap({
       ...request,
       beforeGenerate: async () => {
-        const allowance = await consumeGenerationAllowance(user ? `user:${user.id}` : `ip:${req.ip}`);
-        if (!allowance.allowed) {
-          res.setHeader('retry-after', String(allowance.retryAfter));
-          const error = new Error(`You've reached the recap limit. Try again in ${Math.ceil(allowance.retryAfter / 60)} minute(s).`);
-          error.status = 429;
+        try {
+          refund = await chargeRecap(user ? `user:${user.id}` : `ip:${req.ip}`);
+        } catch (error) {
+          if (error.retryAfter) res.setHeader('retry-after', String(error.retryAfter));
           throw error;
         }
       },
@@ -82,6 +84,11 @@ router.post('/generate', async (req, res, next) => {
         // The recap is still useful if saving fails (e.g. account deleted or DB down).
         console.error('Could not save recap to history:', error.message);
       }
+      // Recapping up to an episode means you've watched it: move your progress forward (never back).
+      if (recap.tmdbId) {
+        await setWatchProgress(user.id, { tmdbId: recap.tmdbId, show: recap.show, season: recap.seasonNo, episode: recap.episodeNo }, { advanceOnly: true })
+          .catch((error) => console.error('Could not update watch progress:', error.message));
+      }
     }
     let guestRecapsLeft = null;
     if (!user) {
@@ -91,8 +98,62 @@ router.post('/generate', async (req, res, next) => {
     }
     return res.json({ summary: recap.summary, recap, cached: result.cached, persisted, guestRecapsLeft });
   } catch (error) {
+    // The recap wasn't written (e.g. Gemini failed), so that attempt shouldn't count toward the limits.
+    if (refund) await refund().catch(() => undefined);
     return next(error);
   }
+});
+
+export function parseAskRequest(body = {}) {
+  const tmdbId = intInRange(body.tmdb_id, 'tmdb_id', 10_000_000);
+  const show = typeof body.show === 'string' ? body.show.trim().slice(0, 120) : '';
+  const to = { season: intInRange(body.season_no, 'season_no', 500), episode: intInRange(body.episode_no, 'episode_no', 1000) };
+  const question = typeof body.question === 'string' ? body.question.replace(/\s+/g, ' ').trim() : '';
+  if (question.length < 3) throw badRequest('Type a question first.');
+  if (question.length > MAX_QUESTION_LENGTH) throw badRequest(`Questions can be up to ${MAX_QUESTION_LENGTH} characters.`);
+  return { tmdbId, show, to, question };
+}
+
+/** Spoiler-safe questions about a show, answered only from episodes up to the viewer's episode. */
+router.post('/ask', async (req, res, next) => {
+  const user = getSessionUser(req);
+  if (!user) return res.status(401).json({ error: 'Sign in to ask questions about a show.', code: 'SIGN_IN' });
+  let charged = null;
+  try {
+    const request = parseAskRequest(req.body ?? {});
+    const result = await askAboutShow({
+      ...request,
+      beforeAnswer: async () => {
+        const allowance = await consumeGenerationAllowance(`ask:user:${user.id}`, Number(process.env.ASK_RATE_LIMIT) || 20);
+        if (allowance.allowed) charged = `ask:user:${user.id}`;
+        if (!allowance.allowed) {
+          res.setHeader('retry-after', String(allowance.retryAfter));
+          const error = new Error(`You've asked a lot of questions. Try again in ${Math.ceil(allowance.retryAfter / 60)} minute(s).`);
+          error.status = 429;
+          throw error;
+        }
+      },
+    });
+    return res.json(result);
+  } catch (error) {
+    if (charged) await refundGenerationAllowance(charged).catch(() => undefined);
+    return next(error);
+  }
+});
+
+/** How many new recaps you've made and can still make, for the usage bar. */
+router.get('/usage', async (req, res, next) => {
+  try {
+    const user = getSessionUser(req);
+    const usage = await recapUsage(user ? `user:${user.id}` : `ip:${req.ip}`);
+    let guest = null;
+    if (!user) {
+      const used = Math.min(guestLimit(), Number(await cacheGet(guestKey(req))) || 0);
+      guest = { used, limit: guestLimit(), remaining: Math.max(0, guestLimit() - used) };
+    }
+    res.setHeader('cache-control', 'no-store');
+    return res.json({ ...usage, guest, signedIn: Boolean(user) });
+  } catch (error) { return next(error); }
 });
 
 router.get('/history', async (req, res, next) => {

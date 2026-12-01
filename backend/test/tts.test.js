@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTtsPrompt, pcmToWav, sampleRateOf } from '../providers/geminiTtsProvider.js';
+import { pcmToWav, sampleRateOf } from '../providers/geminiTtsProvider.js';
 import { parseTtsRequest } from '../routes/tts.js';
 
 test('pcmToWav writes a valid 16-bit mono WAV header', () => {
@@ -33,9 +33,4 @@ test('parseTtsRequest validates text, gender and accent', () => {
   assert.throws(() => parseTtsRequest({ text: 'Hi', accent: 'fr' }), /accent/);
 });
 
-test('buildTtsPrompt asks for the chosen accent and keeps the text verbatim', () => {
-  const prompt = buildTtsPrompt('Ross and Rachel argue.', 'au');
-  assert.match(prompt, /Australian accent/);
-  assert.match(prompt, /Ross and Rachel argue\.$/);
-  assert.match(buildTtsPrompt('x', 'gb'), /British/);
-});
+

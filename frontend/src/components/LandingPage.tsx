@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import type { TVShow } from '../api/tmdb';
-import { fetchPopularShows, fetchTrendingShows, getBackdropUrl, showPath, yearOf } from '../api/tmdb';
+import { fetchPopularShows, fetchTrendingShows, getBackdropUrl, peekPopularShowPage, peekTrendingShows, showPath, yearOf } from '../api/tmdb';
 import ShowAutocomplete from './ShowAutocomplete';
 import ShowCard from './ShowCard';
+import ContinueWatching from './ContinueWatching';
 import { Notice } from './ui';
 
 const SLIDE_MS = 6000;
@@ -42,7 +43,7 @@ function Hero({ shows }: { shows: TVShow[] }) {
         <img
           key={show.id}
           className={`hero-slide ${slideIndex === index ? 'visible' : ''}`}
-          src={getBackdropUrl(show.backdrop_path, 'original') ?? ''}
+          src={getBackdropUrl(show.backdrop_path, 'w1280') ?? ''}
           alt=""
           aria-hidden="true"
           loading={slideIndex === 0 ? 'eager' : 'lazy'}
@@ -122,9 +123,10 @@ function PopularSkeleton() {
 }
 
 export default function LandingPage() {
-  const [trending, setTrending] = useState<TVShow[]>([]);
-  const [popular, setPopular] = useState<TVShow[]>([]);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  // Start from cached data when coming back to this page, so nothing flashes or jumps.
+  const [trending, setTrending] = useState<TVShow[]>(() => peekTrendingShows() ?? []);
+  const [popular, setPopular] = useState<TVShow[]>(() => peekPopularShowPage()?.results ?? []);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(() => (peekPopularShowPage() ? 'ready' : 'loading'));
 
   useEffect(() => {
     Promise.allSettled([fetchTrendingShows(), fetchPopularShows()]).then(([trendingResult, popularResult]) => {
@@ -137,6 +139,7 @@ export default function LandingPage() {
   return (
     <div className="landing">
       <Hero shows={trending.length ? trending : popular} />
+      <ContinueWatching />
       <section className="container landing-section">
         <div className="section-heading">
           <h2>Popular</h2>

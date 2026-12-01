@@ -33,6 +33,16 @@ export function Notice({ tone = 'error', children }: { tone?: 'error' | 'info'; 
   return <div className={`notice notice-${tone}`} role={tone === 'error' ? 'alert' : 'status'}>{children}</div>;
 }
 
+/** Sets the browser tab title while a page is open. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function usePageTitle(title: string | null | undefined) {
+  useEffect(() => {
+    if (!title) return;
+    document.title = `${title} · Afterword`;
+    return () => { document.title = 'Afterword · TV recaps'; };
+  }, [title]);
+}
+
 export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty-state">

@@ -69,3 +69,31 @@ test('remember and singleFlight de-duplicate concurrent work without Redis', asy
   const results = await Promise.all([1, 2, 3].map(() => singleFlight('k', { check: async () => null, work })));
   assert.deepEqual(results, [1, 1, 1]);
 });
+
+test('parseAskRequest validates the question and the episode', async () => {
+  const { parseAskRequest } = await import('../routes/recaps.js');
+  assert.deepEqual(parseAskRequest({ tmdb_id: 1396, show: 'Breaking Bad', season_no: 2, episode_no: 5, question: '  Who is   Tuco? ' }),
+    { tmdbId: 1396, show: 'Breaking Bad', to: { season: 2, episode: 5 }, question: 'Who is Tuco?' });
+  assert.throws(() => parseAskRequest({ tmdb_id: 1, season_no: 1, episode_no: 1, question: 'x' }), /Type a question/);
+  assert.throws(() => parseAskRequest({ tmdb_id: 1, season_no: 1, episode_no: 1, question: 'a'.repeat(301) }), /up to 300/);
+  assert.throws(() => parseAskRequest({ season_no: 1, episode_no: 1, question: 'Who is Tuco?' }), /tmdb_id/);
+});
+
+test('the answer prompt only includes episodes it is given and states the spoiler limit', async () => {
+  const { buildAnswerPrompt } = await import('../providers/geminiAnswerProvider.js');
+  const prompt = buildAnswerPrompt({ showName: 'Show', to: { season: 1, episode: 2 }, question: 'Who is Ann?',
+    episodes: [{ season: 1, number: 1, name: 'Pilot', summary: 'Ann arrives.' }, { season: 1, number: 2, name: 'Two', summary: 'Ann leaves.' }] });
+  assert.match(prompt, /after Season 1, Episode 2/);
+  assert.match(prompt, /E1 — Pilot: Ann arrives\./);
+  assert.match(prompt, /Question: """Who is Ann\?"""/);
+});
+
+test('a refunded allowance can be used again', async () => {
+  const { consumeGenerationAllowance, refundGenerationAllowance } = await import('../cache/recapCache.js');
+  const id = `test:refund:${Date.now()}`;
+  assert.equal((await consumeGenerationAllowance(id, 1, 60)).allowed, true);
+  assert.equal((await consumeGenerationAllowance(id, 1, 60)).allowed, false);
+  await refundGenerationAllowance(id); // the denied attempt
+  await refundGenerationAllowance(id); // the failed model call
+  assert.equal((await consumeGenerationAllowance(id, 1, 60)).allowed, true);
+});

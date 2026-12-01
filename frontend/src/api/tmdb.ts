@@ -1,5 +1,3 @@
-import { rankShowsFuzzily } from './fuzzySearch';
-
 export const IMAGE_BASE_URL = 'https://image.tmdb.org/t/p';
 
 export interface TVShow {
@@ -50,12 +48,42 @@ interface ShowListResponse {
   total_pages: number;
 }
 
+// Show data is public and changes slowly, so keep responses in memory for a few minutes.
+// Going back to a page then renders instantly instead of refetching and re-flowing.
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const responseCache = new Map<string, { at: number; value?: unknown; pending?: Promise<unknown> }>();
+
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path);
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
-  return result as T;
+  const hit = responseCache.get(path);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    if ('value' in hit) return hit.value as T;
+    if (hit.pending) return hit.pending as Promise<T>;
+  }
+  const pending = (async () => {
+    const response = await fetch(path);
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+    return result as T;
+  })();
+  responseCache.set(path, { at: Date.now(), pending });
+  try {
+    const value = await pending;
+    responseCache.set(path, { at: Date.now(), value });
+    return value;
+  } catch (error) {
+    responseCache.delete(path); // never cache failures
+    throw error;
+  }
 }
+
+/** Returns a cached response synchronously, if there is a fresh one. */
+function peekJson<T>(path: string): T | undefined {
+  const hit = responseCache.get(path);
+  return hit && 'value' in hit && Date.now() - hit.at < CACHE_TTL_MS ? hit.value as T : undefined;
+}
+
+export const peekPopularShowPage = (page = 1) => peekJson<ShowListResponse>(`/api/shows/popular?page=${page}`);
+export const peekTrendingShows = () => peekJson<ShowListResponse>('/api/shows/trending')?.results;
 
 export function fetchPopularShowPage(page = 1): Promise<ShowListResponse> {
   return getJson(`/api/shows/popular?page=${page}`);
@@ -96,30 +124,10 @@ export function fetchShowCast(id: number): Promise<CastMember[]> {
   return castCache.get(id)!;
 }
 
-export async function searchShows(query: string, page = 1): Promise<ShowListResponse> {
-  const params = new URLSearchParams({ q: query, page: String(page) });
-  const result = await getJson<ShowListResponse>(`/api/shows/search?${params}`);
-  if (result.results.length) {
-    return { ...result, results: rankShowsFuzzily(query, result.results) };
-  }
-
-  // When TMDB has no direct hit, search individual words and fuzzy-rank their titles.
-  const normalizedQuery = query.toLocaleLowerCase().trim();
-  const terms = [...new Set(normalizedQuery.split(/[^a-z0-9]+/).filter((word) => word.length >= 3 && word !== normalizedQuery))].slice(0, 3);
-  let candidates = (await Promise.all(terms.map(async (term) => {
-    const paramsForTerm = new URLSearchParams({ q: term, page: '1' });
-    return (await getJson<ShowListResponse>(`/api/shows/search?${paramsForTerm}`)).results;
-  }))).flat();
-
-  // For a one-word typo, popular catalogue titles provide a small local candidate set.
-  if (!candidates.length && normalizedQuery.length >= 3) {
-    const popularPages = await Promise.all([1, 2, 3].map((popularPage) => fetchPopularShowPage(popularPage)));
-    candidates = popularPages.flatMap((popularPage) => popularPage.results);
-  }
-
-  const uniqueCandidates = [...new Map(candidates.map((show) => [show.id, show])).values()];
-  const matches = rankShowsFuzzily(query, uniqueCandidates, 0.45);
-  return { ...result, results: matches, total_pages: matches.length ? 1 : 0, page: 1 };
+/** Typo-tolerant search: the server merges TMDB's search with fuzzy matching and ranks the results. */
+export function searchShows(query: string, page = 1): Promise<ShowListResponse> {
+  const params = new URLSearchParams({ q: query.trim(), page: String(page) });
+  return getJson<ShowListResponse>(`/api/shows/search?${params}`);
 }
 
 export async function fetchShowByName(name: string): Promise<TVShow | null> {

@@ -16,7 +16,17 @@ Afterword is a React and Express application that writes spoiler-free TV recaps 
 - **Library and sharing** – signed-in recaps are saved; any saved recap can be shared through a private `/r/<id>` link and made private again.
 - **Account deletion** – removes the account, its recaps and shared links.
 
-## Run locally
+## Quick start
+
+With Docker Desktop and Node.js installed, and `backend/.env` filled in (see below):
+
+```sh
+npm start
+```
+
+This starts PostgreSQL and Redis in Docker, waits until they're ready, then runs the backend (port 3001) and the frontend (http://localhost:5173) with labelled logs. Ctrl+C stops the backend and frontend; `npm run stop` also stops the database containers. On startup the backend logs a **Gemini check** line saying whether the API key and model work.
+
+## Run locally (step by step)
 
 1. Copy `backend/.env.example` to `backend/.env` and set `TMDB_API_KEY`, `GEMINI_API_KEY`, and the Google OAuth values described below.
 2. Start Redis and PostgreSQL with the development overlay, which publishes them on localhost (the base Compose file keeps them on an internal network only):
@@ -71,7 +81,7 @@ Run the backend tests with `npm test --workspace=backend`.
 
 Recaps are cached by TVmaze show id, episode range, detail level and model, so every user (signed in or guest) benefits from the shared cache. Signed-in recaps are also stored in PostgreSQL under the Google account. Deleting a saved recap removes that account's history entry; the shared cache entry may remain until its TTL expires.
 
-Rate limits (`RECAP_RATE_LIMIT`, default 5 per 10 minutes per user or IP) only count recaps that call the model; cached recaps are free.
+Rate limits only count recaps that call the model (cached recaps are free, and failed attempts are given back): `RECAP_RATE_LIMIT` per 10 minutes (default 5), `RECAP_DAILY_LIMIT` per day (default 20) for each user or guest IP, and an optional site-wide `GLOBAL_RECAP_DAILY_LIMIT` to stay inside your Gemini quota. Users see what's left under the recap button and in Settings.
 
 Every backend replica is stateless:
 
@@ -87,8 +97,14 @@ Every backend replica is stateless:
 | --- | --- |
 | `GEMINI_API_KEY` | Server-side credential for recap generation |
 | `GEMINI_MODEL` | Optional recap model |
+| `GEMINI_FALLBACK_MODELS` | Comma-separated Gemini models to try, in order, when the main one is overloaded or out of quota (optional; `GEMINI_FALLBACK_MODEL` also works) |
+| `GROQ_API_KEY` / `GROQ_MODEL` | Backup AI service (free tier; default model `openai/gpt-oss-120b`) used when every Gemini model is unavailable (optional) |
+| `XAI_API_KEY` / `XAI_MODEL` | xAI Grok as the backup instead (paid; optional). `BACKUP_PROVIDER=groq` or `xai` picks one if both are set |
+| `GEMINI_THINKING_LEVEL` | How long Gemini thinks before writing: minimal, low (default), medium, high |
 | `RECAP_PROVIDER` | `mock` for local UI work without Gemini (never in production) |
 | `RECAP_RATE_LIMIT` | New recaps allowed per user/IP per 10 minutes (default 5) |
+| `RECAP_DAILY_LIMIT` | New recaps allowed per user/IP per day, from midnight UTC (default 20) |
+| `GLOBAL_RECAP_DAILY_LIMIT` | New recaps allowed for the whole site per day (default 0 = no cap) |
 | `GUEST_RECAP_LIMIT` | Recaps a guest (per IP, 30 days) can make before signing in (default 1) |
 | `GEMINI_TTS_MODEL` | Narration voice model (default `gemini-3.8-flash-tts`) |
 | `TTS_PROVIDER` | Set to `off` to disable AI narration and use browser voices only |

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Library, LogOut, Settings } from 'lucide-react';
 import { useAuth } from '../auth';
+import { useToast } from '../toast';
 
 export function Logo() {
   return (
@@ -15,6 +16,11 @@ export function Logo() {
 export default function Navbar() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
+  const toast = useToast();
+  const location = useLocation();
+  // Come back to the current page after signing in (but not to the sign-in pages themselves).
+  const here = `${location.pathname}${location.search}`;
+  const signInHref = /^\/(login|signup|auth)/.test(location.pathname) || here === '/' ? '/login' : `/login?next=${encodeURIComponent(here)}`;
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -39,6 +45,9 @@ export default function Navbar() {
         </nav>
 
         <div className="navbar-actions">
+          <NavLink to="/settings" className="icon-button navbar-settings" aria-label="Settings" title="Settings">
+            <Settings size={18} />
+          </NavLink>
           {user ? (
             <div className="account" ref={menuRef}>
               <button type="button" className="avatar-button" aria-haspopup="menu" aria-expanded={menuOpen} aria-label="Account menu" onClick={() => setMenuOpen((open) => !open)}>
@@ -54,12 +63,12 @@ export default function Navbar() {
                   </div>
                   <Link role="menuitem" to="/recaps" onClick={() => setMenuOpen(false)}><Library size={16} /> My recaps</Link>
                   <Link role="menuitem" to="/settings" onClick={() => setMenuOpen(false)}><Settings size={16} /> Settings</Link>
-                  <button role="menuitem" type="button" onClick={async () => { setMenuOpen(false); navigate('/'); await signOut(); }}><LogOut size={16} /> Sign out</button>
+                  <button role="menuitem" type="button" onClick={async () => { setMenuOpen(false); navigate('/'); await signOut(); toast('You’ve signed out. See you soon!'); }}><LogOut size={16} /> Sign out</button>
                 </div>
               )}
             </div>
           ) : (
-            <Link to="/login" className="button button-primary button-sm">Sign in</Link>
+            <Link to={signInHref} className="button button-primary button-sm">Sign in</Link>
           )}
         </div>
       </div>
